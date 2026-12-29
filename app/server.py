@@ -167,6 +167,8 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
             self._handle_feed(qs)
         elif path == "/api/search":
             self._handle_search(qs)
+        elif path == "/api/history":
+            self._handle_history()
         elif path.startswith("/api/video/"):
             vid = path[len("/api/video/") :].strip("/")
             self._handle_video(vid)
@@ -377,6 +379,41 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
                 "query_blocked": False,
                 "videos": allowed,
                 "filtered_count": filtered_count,
+            }
+        )
+
+    def _handle_history(self) -> None:
+        """
+        Return recently watched videos for the YouTube-style History tab.
+        Re-evaluates every item against current filter rules so any newly
+        blocked channel or keyword disappears from History immediately.
+        """
+        flt, settings = self.app.build_filter()
+        if is_quiet_hours(settings):
+            self._send_json(
+                {
+                    "quiet_hours_active": True,
+                    "message": f"Quiet hours are active ({settings['quiet_hours_start']} - {settings['quiet_hours_end']}).",
+                    "videos": [],
+                    "filtered_count": 0,
+                }
+            )
+            return
+
+        raw_history = self.app.db.get_recent_watched(limit=36)
+        allowed: List[Dict[str, Any]] = []
+        filtered_count = 0
+        for item in raw_history:
+            if flt.check_video(item).blocked:
+                filtered_count += 1
+            else:
+                allowed.append(item)
+
+        self._send_json(
+            {
+                "videos": allowed,
+                "filtered_count": filtered_count,
+                "quiet_hours_active": False,
             }
         )
 

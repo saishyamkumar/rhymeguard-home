@@ -308,14 +308,42 @@ class ServerIntegrationTests(unittest.TestCase):
         status, html = self._req("/")
         self.assertEqual(status, 200)
         self.assertIn("RhymeGuard", html)
+        self.assertIn("apple-touch-icon.png", html)
 
         status, manifest = self._req("/manifest.json")
         self.assertEqual(status, 200)
         self.assertIn("standalone", manifest)
+        self.assertIn("icon-192.png", manifest)
 
         status, sw = self._req("/sw.js")
         self.assertEqual(status, 200)
         self.assertIn("rhymeguard-shell", sw)
+
+        # Verify iOS Retina PNG Home Screen icon is served cleanly.
+        status, icon_body = self._req("/icons/apple-touch-icon.png")
+        self.assertEqual(status, 200)
+        self.assertIn("PNG", icon_body[:8])
+
+    def test_watch_history_endpoint_and_refiltering(self):
+        # Watch a safe video, then verify it appears in /api/history.
+        status, _ = self._req("/api/video/SafeSci0001")
+        self.assertEqual(status, 200)
+
+        status, hist = self._req("/api/history")
+        self.assertEqual(status, 200)
+        self.assertEqual([v["id"] for v in hist["videos"]], ["SafeSci0001"])
+
+        # If a parent later blocks that channel, /api/history must hide it too.
+        self._req("/api/parent/login", method="POST", body={"pin": "1234"})
+        self._req(
+            "/api/parent/rules",
+            method="POST",
+            body={"rule_type": "block_channel", "value": "Real Engineering"},
+        )
+        status, hist_after = self._req("/api/history")
+        self.assertEqual(status, 200)
+        self.assertEqual(hist_after["videos"], [])
+        self.assertEqual(hist_after["filtered_count"], 1)
 
     def test_search_and_video_filtering_end_to_end(self):
         # Nursery rhyme search query is blocked upfront.

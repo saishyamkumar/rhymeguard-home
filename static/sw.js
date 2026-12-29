@@ -1,19 +1,22 @@
 /**
  * RhymeGuard Home — PWA Service Worker
  *
- * Uses a network-first strategy for static app-shell assets so updates are
- * picked up immediately while still keeping the UI installable as a standalone
- * home-screen app. All `/api/` calls intentionally bypass the cache so filter
- * rule changes and Quiet Hours take effect instantaneously.
+ * Uses a network-first strategy for static app-shell assets so UI updates
+ * propagate immediately while keeping the app installable on iOS/Android.
+ * All `/api/` calls intentionally bypass the cache so filter rule changes
+ * and Quiet Hours take effect instantaneously.
  */
 
-const CACHE_NAME = "rhymeguard-shell-v1";
+const CACHE_NAME = "rhymeguard-shell-v2";
 const SHELL_ASSETS = [
   "/",
   "/css/app.css",
   "/js/app.js",
   "/manifest.json",
-  "/icons/icon.svg"
+  "/icons/icon.svg",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+  "/icons/apple-touch-icon.png"
 ];
 
 // Pre-cache the core UI shell on install and activate immediately.

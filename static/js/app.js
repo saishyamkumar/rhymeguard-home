@@ -1,38 +1,56 @@
 /**
- * RhymeGuard Home — Frontend Application (Vanilla JS, Zero Dependencies)
+ * RhymeGuard Home — YouTube-Style iPhone & iPad PWA Frontend (Vanilla JS)
  *
- * Manages two main surfaces inside the single-page PWA:
- *   1. Kid-facing YouTube UI: safe category feed, filtered search, inline
- *      `youtube-nocookie.com` video player, and filtered "Up Next" queue.
- *   2. PIN-protected Parent Dashboard: live stats, device Wi-Fi setup guide,
- *      Live Filter Tester, rule manager, activity logs, Quiet Hours, and settings.
+ * Manages:
+ *   1. Authentic YouTube UI: Home feed, Explore Safe Topics, Watch History,
+ *      expandable mobile search, collapsible iPad/Desktop sidebar, iPhone
+ *      bottom tab bar, inline `youtube-nocookie.com` player, and filtered
+ *      "Up Next" queue.
+ *   2. iOS Home Screen polish: detects iPhone/iPad Safari outside standalone
+ *      mode to show a dismissible "Add to Home Screen" guide banner.
+ *   3. PIN-protected Parent Dashboard: live stats, device Wi-Fi setup guide,
+ *      Live Filter Tester, rule manager, activity logs, Quiet Hours, settings.
  */
 (() => {
   "use strict";
 
-  // Centralized UI state kept in memory for the current tab session.
+  // Centralized UI state for the current tab session.
   const state = {
     status: null,           // Last payload from GET /api/status
+    activeNav: "home",      // home | explore | history
     activeCategory: null,   // Selected safe home-screen category ID
-    currentSearch: "",      // Active search query (empty when viewing a category feed)
+    currentSearch: "",      // Active search query (empty when browsing a feed)
     pinBuffer: "",          // Digits typed into the Parent PIN keypad modal
-    parentAuthed: false,    // Whether the browser currently holds a valid parent session cookie
-    allRules: [],           // Cached list of filter rules for client-side search/filtering
+    parentAuthed: false,    // Whether browser holds a valid parent session cookie
+    allRules: [],           // Cached list of filter rules for client-side filtering
     dashSettings: null,     // Last payload from GET /api/parent/settings
     categoriesDraft: [],    // Editable copy of home-screen topic categories
   };
 
-  // Shorthand helper for DOM ID lookups.
+  // Color palette for deterministic YouTube-style channel avatars and topic tiles.
+  const AVATAR_COLORS = [
+    "#d93025", "#1a73e8", "#188038", "#e37400",
+    "#8e24aa", "#00897b", "#c2185b", "#3949ab",
+  ];
+
+  const TOPIC_GRADIENTS = [
+    "linear-gradient(135deg, #1d4ed8, #3b82f6)",
+    "linear-gradient(135deg, #15803d, #22c55e)",
+    "linear-gradient(135deg, #b45309, #f59e0b)",
+    "linear-gradient(135deg, #b91c1c, #ef4444)",
+    "linear-gradient(135deg, #7e22ce, #a855f7)",
+    "linear-gradient(135deg, #0f766e, #14b8a6)",
+    "linear-gradient(135deg, #be185d, #ec4899)",
+    "linear-gradient(135deg, #4338ca, #6366f1)",
+  ];
+
   const $ = (id) => document.getElementById(id);
 
   // =========================================================================
   // Shared Utilities
   // =========================================================================
 
-  /**
-   * Escape untrusted strings (video titles, channel names, queries, rule values)
-   * before interpolating into innerHTML templates to prevent XSS.
-   */
+  /** Escape untrusted strings before interpolating into innerHTML templates. */
   function escapeHtml(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
@@ -42,9 +60,23 @@
       .replace(/'/g, "&#39;");
   }
 
-  let toastTimer = null;
+  /** Pick a deterministic avatar background color and 1-2 character initials from a channel name. */
+  function channelAvatarStyle(name) {
+    const clean = (name || "YT").trim();
+    let hash = 0;
+    for (let i = 0; i < clean.length; i++) {
+      hash = (hash * 31 + clean.charCodeAt(i)) | 0;
+    }
+    const color = AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
+    const parts = clean.split(/\s+/).filter(Boolean);
+    const initials =
+      parts.length >= 2
+        ? (parts[0][0] + parts[1][0]).toUpperCase()
+        : clean.slice(0, 2).toUpperCase();
+    return { color, initials };
+  }
 
-  /** Briefly display a bottom floating notification pill. */
+  let toastTimer = null;
   function showToast(msg) {
     const el = $("toast");
     el.textContent = msg;
@@ -53,10 +85,7 @@
     toastTimer = setTimeout(() => el.classList.add("hidden"), 2800);
   }
 
-  /**
-   * Wrapper around `fetch` that sends same-origin cookies (for Parent auth),
-   * sets JSON headers, and always returns `{ ok, status, data }`.
-   */
+  /** Same-origin JSON fetch helper returning `{ ok, status, data }`. */
   async function api(url, options = {}) {
     const resp = await fetch(url, {
       credentials: "same-origin",
@@ -72,7 +101,7 @@
     return { ok: resp.ok, status: resp.status, data };
   }
 
-  /** Convert a Unix timestamp (seconds) into a relative string like "5m ago". */
+  /** Format Unix seconds as a concise relative time string ("5m ago"). */
   function formatTimeAgo(ts) {
     if (!ts) return "";
     const diff = Math.max(0, Math.floor(Date.now() / 1000) - ts);
@@ -83,21 +112,65 @@
   }
 
   // =========================================================================
-  // PWA Service Worker Registration
+  // PWA Service Worker & iOS "Add to Home Screen" Guide
   // =========================================================================
 
-  // Register `/sw.js` so iOS/Android "Add to Home Screen" launches the app shell cleanly.
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     });
   }
 
+  /**
+   * Show a one-time install banner on iPhone/iPad Safari when opened in a
+   * regular browser tab (not yet added to the Home Screen).
+   */
+  function maybeShowIosInstallBanner() {
+    const ua = window.navigator.userAgent || "";
+    const isIos =
+      /iPad|iPhone|iPod/.test(ua) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const isStandalone =
+      window.navigator.standalone === true ||
+      window.matchMedia("(display-mode: standalone)").matches;
+    const dismissed = localStorage.getItem("rg_ios_install_dismissed") === "1";
+
+    if (isIos && !isStandalone && !dismissed) {
+      $("iosInstallBanner").classList.remove("hidden");
+    }
+  }
+
   // =========================================================================
-  // App Status & Safe Category Chips
+  // Navigation Helpers (iPad Sidebar + iPhone Bottom Tab Bar)
   // =========================================================================
 
-  /** Fetch public app status (app name, filter/quiet-hours state, home categories). */
+  /** Highlight the active top-level section across both sidebar and bottom bar. */
+  function setActiveNav(navName) {
+    state.activeNav = navName;
+    document.querySelectorAll("[data-nav]").forEach((el) => {
+      el.classList.toggle("active", el.dataset.nav === navName);
+    });
+    // Close iPad overlay sidebar after choosing a destination.
+    document.body.classList.remove("sidebar-expanded-tablet");
+  }
+
+  /** Show exactly one primary content section (`feed`, `topics`, or `watch`). */
+  function showSection(sectionName) {
+    $("feedSection").classList.toggle("hidden", sectionName !== "feed");
+    $("topicsSection").classList.toggle("hidden", sectionName !== "topics");
+    $("watchSection").classList.toggle("hidden", sectionName !== "watch");
+    // Hide top category chip bar while watching a video or browsing Explore tiles.
+    $("categoryBar").classList.toggle("hidden", sectionName !== "feed" || state.activeNav === "history");
+    if (sectionName !== "watch") {
+      $("ytPlayer").src = "about:blank";
+    }
+  }
+
+  // =========================================================================
+  // Status, Category Chips & Sidebar Topics
+  // =========================================================================
+
+  /** Fetch public status, active filter mode, and customizable home categories. */
   async function loadStatus() {
     const { ok, data } = await api("/api/status");
     if (!ok) return;
@@ -108,7 +181,6 @@
     $("appTitle").textContent = appName;
     document.title = appName;
 
-    // Show a subtle warning banner if filtering is paused or Quiet Hours are active.
     const banner = $("statusBanner");
     if (!data.filter_enabled) {
       banner.textContent = "Notice: Nursery rhyme filter is currently paused by a parent.";
@@ -120,10 +192,13 @@
       banner.classList.add("hidden");
     }
 
-    renderCategories(data.home_categories || []);
+    const categories = data.home_categories || [];
+    renderCategories(categories);
+    renderSidebarCategories(categories);
+    renderTopicsGrid(categories);
   }
 
-  /** Render horizontally scrollable safe topic buttons below the search bar. */
+  /** Render YouTube-style category pills along the top of the Home feed. */
   function renderCategories(categories) {
     const bar = $("categoryBar");
     bar.innerHTML = "";
@@ -143,24 +218,75 @@
         state.currentSearch = "";
         $("searchInput").value = "";
         $("clearSearchBtn").classList.add("hidden");
+        setActiveNav("home");
         loadFeed(cat.id);
       });
       bar.appendChild(btn);
     });
   }
 
-  /** Update active pill styling to match the currently selected category. */
+  /** Populate the Safe Topics shortcut list inside the iPad/Desktop left sidebar. */
+  function renderSidebarCategories(categories) {
+    const wrap = $("sidebarCategories");
+    wrap.innerHTML = "";
+    categories.forEach((cat) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sidebar-item";
+      btn.dataset.catId = cat.id;
+      btn.innerHTML = `
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" />
+        </svg>
+        <span>${escapeHtml(cat.label)}</span>
+      `;
+      btn.addEventListener("click", () => {
+        state.currentSearch = "";
+        $("searchInput").value = "";
+        $("clearSearchBtn").classList.add("hidden");
+        setActiveNav("home");
+        loadFeed(cat.id);
+      });
+      wrap.appendChild(btn);
+    });
+  }
+
+  /** Render colorful tappable topic tiles for the Explore view. */
+  function renderTopicsGrid(categories) {
+    const grid = $("topicsGrid");
+    grid.innerHTML = "";
+    categories.forEach((cat, idx) => {
+      const tile = document.createElement("button");
+      tile.type = "button";
+      tile.className = "topic-tile";
+      tile.style.background = TOPIC_GRADIENTS[idx % TOPIC_GRADIENTS.length];
+      tile.innerHTML = `
+        <span>${escapeHtml(cat.label)}</span>
+        <span class="topic-tile-sub">Tap to browse safe videos &rarr;</span>
+      `;
+      tile.addEventListener("click", () => {
+        state.currentSearch = "";
+        $("searchInput").value = "";
+        setActiveNav("home");
+        loadFeed(cat.id);
+      });
+      grid.appendChild(tile);
+    });
+  }
+
   function highlightActiveCategory(catId) {
     document.querySelectorAll("#categoryBar .chip").forEach((chip) => {
       chip.classList.toggle("active", chip.dataset.catId === catId);
     });
+    document.querySelectorAll("#sidebarCategories .sidebar-item").forEach((item) => {
+      item.classList.toggle("active", item.dataset.catId === catId);
+    });
   }
 
   // =========================================================================
-  // Loading Skeletons & Blocked/Empty State Cards
+  // Loading Skeletons & State Cards
   // =========================================================================
 
-  /** Toggle animated placeholder cards while waiting for YouTube search results. */
   function showLoading(show) {
     const loader = $("loadingGrid");
     if (!show) {
@@ -173,8 +299,13 @@
       card.className = "skeleton-card";
       card.innerHTML = `
         <div class="skeleton skeleton-thumb"></div>
-        <div class="skeleton skeleton-line"></div>
-        <div class="skeleton skeleton-line short"></div>
+        <div class="skeleton-meta-row">
+          <div class="skeleton skeleton-avatar"></div>
+          <div class="skeleton-lines">
+            <div class="skeleton skeleton-line"></div>
+            <div class="skeleton skeleton-line short"></div>
+          </div>
+        </div>
       `;
       loader.appendChild(card);
     }
@@ -183,7 +314,6 @@
     $("emptyState").classList.add("hidden");
   }
 
-  /** Display a centered friendly notice card (blocked query, Quiet Hours, or offline error). */
   function showStateCard(icon, title, message, showHomeBtn = true) {
     const el = $("emptyState");
     el.innerHTML = `
@@ -199,7 +329,7 @@
         state.currentSearch = "";
         $("searchInput").value = "";
         $("clearSearchBtn").classList.add("hidden");
-        closeWatchView();
+        setActiveNav("home");
         const firstCat = state.status?.home_categories?.[0]?.id || "";
         loadFeed(firstCat);
       });
@@ -207,11 +337,11 @@
   }
 
   // =========================================================================
-  // Filtered Feed & Search Rendering
+  // Authentic YouTube Feed, Search & Watch History
   // =========================================================================
 
-  /** Render the grid of filtered video cards along with the hidden-count shield badge. */
-  function renderVideos(videos, heading, filteredCount) {
+  /** Render YouTube-style video cards with channel avatars, durations, and metadata. */
+  function renderVideos(videos, heading, filteredCount, emptyTitle, emptyMessage) {
     const grid = $("videoGrid");
     grid.innerHTML = "";
     $("emptyState").classList.add("hidden");
@@ -235,8 +365,8 @@
     if (!videos || videos.length === 0) {
       showStateCard(
         "🛡️",
-        "No matching safe videos",
-        "All results were filtered out or no videos matched this search. Try a different topic!"
+        emptyTitle || "No matching safe videos",
+        emptyMessage || "All results were filtered out or no videos matched this search. Try a different topic!"
       );
       return;
     }
@@ -245,16 +375,24 @@
       const card = document.createElement("button");
       card.type = "button";
       card.className = "video-card";
-      const metaParts = [v.views, v.published].filter(Boolean).join(" • ");
+      const av = channelAvatarStyle(v.channel);
+      const secondaryParts = [
+        v.views,
+        v.published || (v.watched_at ? `Watched ${formatTimeAgo(v.watched_at)}` : ""),
+      ].filter(Boolean);
+
       card.innerHTML = `
         <div class="thumb-wrap">
           <img src="${escapeHtml(v.thumbnail)}" alt="" loading="lazy" />
           ${v.duration ? `<span class="duration-badge">${escapeHtml(v.duration)}</span>` : ""}
         </div>
-        <div class="card-body">
-          <h3 class="card-title">${escapeHtml(v.title)}</h3>
-          <div class="card-channel">${escapeHtml(v.channel)}</div>
-          ${metaParts ? `<div class="card-meta">${escapeHtml(metaParts)}</div>` : ""}
+        <div class="card-row">
+          <div class="channel-avatar" style="background:${av.color}">${escapeHtml(av.initials)}</div>
+          <div class="card-body">
+            <h3 class="card-title">${escapeHtml(v.title)}</h3>
+            <div class="card-channel">${escapeHtml(v.channel)}</div>
+            ${secondaryParts.length ? `<div class="card-meta">${escapeHtml(secondaryParts.join(" • "))}</div>` : ""}
+          </div>
         </div>
       `;
       card.addEventListener("click", () => openVideo(v.id));
@@ -262,9 +400,9 @@
     });
   }
 
-  /** Load a safe home category feed from `/api/feed`. */
+  /** Fetch and render a safe Home category feed from `/api/feed`. */
   async function loadFeed(categoryId = "") {
-    closeWatchView();
+    showSection("feed");
     state.activeCategory = categoryId || state.status?.home_categories?.[0]?.id || "";
     highlightActiveCategory(state.activeCategory);
     showLoading(true);
@@ -284,18 +422,51 @@
       return;
     }
 
-    const label = data.category?.label || "Safe Videos";
+    const label = data.category?.label || "Home";
     renderVideos(data.videos || [], label, data.filtered_count || 0);
   }
 
-  /** Submit a search query to `/api/search` and display safe results or a block card. */
+  /** Fetch and render recently watched safe videos for the History tab. */
+  async function loadHistory() {
+    setActiveNav("history");
+    showSection("feed");
+    highlightActiveCategory("");
+    showLoading(true);
+
+    const { ok, data } = await api("/api/history");
+    showLoading(false);
+
+    if (data.quiet_hours_active) {
+      $("feedHeader").classList.add("hidden");
+      showStateCard("🌙", "Quiet Hours Active", data.message || "Video watching is paused right now.", false);
+      return;
+    }
+
+    if (!ok) {
+      showStateCard("📡", "Could not load watch history", data.error || "Try again in a moment.");
+      return;
+    }
+
+    renderVideos(
+      data.videos || [],
+      "Watch History",
+      data.filtered_count || 0,
+      "No watch history yet",
+      "Safe videos watched on your home network will appear here."
+    );
+  }
+
+  /** Submit a search query to `/api/search` and render filtered results or a block card. */
   async function runSearch(query) {
     const trimmed = query.trim();
+    $("ytHeader").classList.remove("mobile-search-active");
     if (!trimmed) {
+      setActiveNav("home");
       loadFeed(state.activeCategory);
       return;
     }
-    closeWatchView();
+    setActiveNav("home");
+    showSection("feed");
     state.currentSearch = trimmed;
     highlightActiveCategory("");
     showLoading(true);
@@ -328,21 +499,19 @@
   }
 
   // =========================================================================
-  // Inline Watch View (Gated Video Player + Filtered "Up Next")
+  // Inline Watch View (Sticky Mobile Player + Filtered "Up Next")
   // =========================================================================
 
-  /**
-   * Request playback approval from `/api/video/<id>`.
-   * The backend re-checks full video tags & descriptions and returns either
-   * HTTP 403 (blocked) or an embed URL plus filtered "Up Next" videos.
-   */
+  /** Verify video against the filter via `/api/video/<id>` and load the player + Up Next. */
   async function openVideo(videoId) {
-    $("feedSection").classList.add("hidden");
-    $("watchSection").classList.remove("hidden");
+    showSection("watch");
     $("watchTitle").textContent = "Checking video against home filter...";
     $("watchChannel").textContent = "";
     $("watchStats").textContent = "";
+    $("watchAvatar").textContent = "";
     $("watchDesc").textContent = "";
+    $("watchDesc").classList.add("clamped");
+    $("toggleDescBtn").classList.add("hidden");
     $("relatedList").innerHTML = "";
     $("ytPlayer").src = "about:blank";
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -350,7 +519,7 @@
     const { ok, status, data } = await api(`/api/video/${encodeURIComponent(videoId)}`);
 
     if (status === 403 || data.blocked) {
-      closeWatchView();
+      showSection("feed");
       $("feedHeader").classList.add("hidden");
       $("videoGrid").innerHTML = "";
       showStateCard(
@@ -362,17 +531,27 @@
     }
 
     if (!ok) {
-      closeWatchView();
+      showSection("feed");
       showToast(data.error || "Could not load video");
       return;
     }
 
     const v = data.video || {};
+    const av = channelAvatarStyle(v.channel);
     $("ytPlayer").src = data.embed_url;
     $("watchTitle").textContent = v.title || "";
     $("watchChannel").textContent = v.channel || "";
     $("watchStats").textContent = [v.views, v.duration].filter(Boolean).join(" • ");
-    $("watchDesc").textContent = v.description || "";
+    $("watchAvatar").textContent = av.initials;
+    $("watchAvatar").style.background = av.color;
+
+    const descText = (v.description || "").trim();
+    $("watchDescBox").classList.toggle("hidden", !descText);
+    $("watchDesc").textContent = descText;
+    if (descText.length > 160) {
+      $("toggleDescBtn").textContent = "...more";
+      $("toggleDescBtn").classList.remove("hidden");
+    }
 
     const pill = $("relatedFilteredPill");
     if (data.related_filtered_count > 0) {
@@ -382,7 +561,6 @@
       pill.classList.add("hidden");
     }
 
-    // Render safe "Up Next" sidebar / mobile list.
     const relList = $("relatedList");
     relList.innerHTML = "";
     (data.related || []).forEach((item) => {
@@ -405,18 +583,14 @@
     });
   }
 
-  /** Stop video playback by resetting the iframe and return to the video grid. */
   function closeWatchView() {
-    $("ytPlayer").src = "about:blank";
-    $("watchSection").classList.add("hidden");
-    $("feedSection").classList.remove("hidden");
+    showSection(state.activeNav === "explore" ? "topics" : "feed");
   }
 
   // =========================================================================
   // Parent PIN Keypad Modal
   // =========================================================================
 
-  /** Render visual PIN entry dots corresponding to `state.pinBuffer.length`. */
   function renderPinDots() {
     const container = $("pinDots");
     container.innerHTML = "";
@@ -428,7 +602,6 @@
     }
   }
 
-  /** Open the PIN keypad modal (or jump straight to the dashboard if already authenticated). */
   function openPinModal() {
     if (state.parentAuthed) {
       openDashboard();
@@ -448,7 +621,6 @@
     state.pinBuffer = "";
   }
 
-  /** Authenticate with POST /api/parent/login and open the Parent Dashboard on success. */
   async function submitPin() {
     if (state.pinBuffer.length < 4) {
       $("pinError").textContent = "Enter at least 4 digits.";
@@ -472,7 +644,7 @@
   }
 
   // =========================================================================
-  // Parent Dashboard Overlay (Overview, Rules, Activity Log, Settings)
+  // Parent Dashboard Overlay
   // =========================================================================
 
   async function openDashboard() {
@@ -481,12 +653,15 @@
     await loadDashboardOverview();
   }
 
-  /** Close the dashboard and refresh the kid-facing feed so rule changes apply right away. */
   function closeDashboard() {
     $("parentDashboard").classList.add("hidden");
     document.body.style.overflow = "";
     loadStatus().then(() => {
-      if (state.currentSearch) {
+      if (state.activeNav === "history") {
+        loadHistory();
+      } else if (state.activeNav === "explore") {
+        showSection("topics");
+      } else if (state.currentSearch) {
         runSearch(state.currentSearch);
       } else {
         loadFeed(state.activeCategory);
@@ -494,7 +669,6 @@
     });
   }
 
-  /** Switch between dashboard tabs and fetch fresh data for the active tab. */
   function switchDashTab(tabName) {
     document.querySelectorAll(".tab-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.tab === tabName);
@@ -508,7 +682,6 @@
     if (tabName === "settings") loadSettingsTab();
   }
 
-  /** Load Overview stats, quick filter toggles, and home Wi-Fi connection URLs. */
   async function loadDashboardOverview() {
     const { ok, status, data } = await api("/api/parent/dashboard");
     if (status === 401) {
@@ -542,7 +715,6 @@
       btn.classList.toggle("active", btn.dataset.level === data.settings.strictness);
     });
 
-    // Show LAN IP and `.local` addresses for connecting phones & tablets.
     const net = data.network || {};
     $("lanPrimaryUrl").textContent = net.primary_url || window.location.origin;
     const pillsWrap = $("allLanUrls");
@@ -578,7 +750,6 @@
     renderRulesList();
   }
 
-  /** Filter and render rules in memory based on the type dropdown and search box. */
   function renderRulesList() {
     const typeFilter = $("ruleFilterType").value;
     const searchQ = $("ruleSearchInput").value.trim().toLowerCase();
@@ -620,7 +791,6 @@
         </div>
       `;
 
-      // Toggle rule enabled/disabled via PATCH /api/parent/rules/<id>.
       const toggle = row.querySelector("input[type='checkbox']");
       toggle.addEventListener("change", async () => {
         const res = await api(`/api/parent/rules/${rule.id}`, {
@@ -633,7 +803,6 @@
         }
       });
 
-      // Permanently remove a rule via DELETE /api/parent/rules/<id>.
       const delBtn = row.querySelector("button");
       delBtn.addEventListener("click", async () => {
         const res = await api(`/api/parent/rules/${rule.id}`, { method: "DELETE" });
@@ -650,7 +819,6 @@
 
   // ---- Activity Log Tab ----
 
-  /** Fetch and render recent blocked attempts and watched videos with quick actions. */
   async function loadLogs() {
     const action = $("logActionFilter").value;
     const qs = action ? `?limit=120&action=${encodeURIComponent(action)}` : "?limit=120";
@@ -697,7 +865,6 @@
         <div class="rule-actions"></div>
       `;
 
-      // Provide one-tap moderation buttons directly inside the log list.
       const actionsDiv = row.querySelector(".rule-actions");
       if (!isBlocked && entry.channel) {
         const blockBtn = document.createElement("button");
@@ -733,7 +900,6 @@
 
   // ---- Settings Tab ----
 
-  /** Populate settings inputs and the home-category list editor. */
   async function loadSettingsTab() {
     const { ok, data } = await api("/api/parent/settings");
     if (!ok) return;
@@ -792,18 +958,36 @@
   }
 
   // =========================================================================
-  // Event Binding & Bootstrap
+  // Event Binding & App Bootstrap
   // =========================================================================
 
-  /** Attach all DOM event listeners once during app initialization. */
   function bindEvents() {
-    // Brand logo resets to the first safe home category.
+    // Sidebar collapse/expand button (iPad & Desktop).
+    $("sidebarToggleBtn").addEventListener("click", () => {
+      if (window.innerWidth <= 1024 && window.innerWidth >= 768) {
+        document.body.classList.toggle("sidebar-expanded-tablet");
+      } else {
+        document.body.classList.toggle("sidebar-collapsed");
+      }
+    });
+
+    // Brand logo returns to Home feed.
     $("brandBtn").addEventListener("click", () => {
       state.currentSearch = "";
       $("searchInput").value = "";
       $("clearSearchBtn").classList.add("hidden");
+      setActiveNav("home");
       const firstCat = state.status?.home_categories?.[0]?.id || "";
       loadFeed(firstCat);
+    });
+
+    // Mobile expandable search bar triggers.
+    $("mobileSearchOpenBtn").addEventListener("click", () => {
+      $("ytHeader").classList.add("mobile-search-active");
+      $("searchInput").focus();
+    });
+    $("mobileSearchBackBtn").addEventListener("click", () => {
+      $("ytHeader").classList.remove("mobile-search-active");
     });
 
     $("searchInput").addEventListener("input", (e) => {
@@ -814,6 +998,7 @@
       $("searchInput").value = "";
       $("clearSearchBtn").classList.add("hidden");
       state.currentSearch = "";
+      setActiveNav("home");
       loadFeed(state.activeCategory);
     });
 
@@ -822,10 +1007,45 @@
       runSearch($("searchInput").value);
     });
 
-    $("backToFeedBtn").addEventListener("click", () => closeWatchView());
+    // Shared navigation handlers for both iPad sidebar and iPhone bottom tab bar.
+    document.querySelectorAll("[data-nav]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const dest = btn.dataset.nav;
+        if (dest === "home") {
+          state.currentSearch = "";
+          $("searchInput").value = "";
+          setActiveNav("home");
+          loadFeed(state.activeCategory || state.status?.home_categories?.[0]?.id || "");
+        } else if (dest === "explore") {
+          setActiveNav("explore");
+          showSection("topics");
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        } else if (dest === "history") {
+          loadHistory();
+        }
+      });
+    });
 
-    // Parent PIN modal triggers and touch keypad handling.
+    // Watch view back button & expandable description box.
+    $("backToFeedBtn").addEventListener("click", () => closeWatchView());
+    $("toggleDescBtn").addEventListener("click", () => {
+      const desc = $("watchDesc");
+      const expanded = !desc.classList.toggle("clamped");
+      $("toggleDescBtn").textContent = expanded ? "Show less" : "...more";
+    });
+
+    // iOS Add to Home Screen banner dismiss.
+    $("dismissIosBannerBtn").addEventListener("click", () => {
+      localStorage.setItem("rg_ios_install_dismissed", "1");
+      $("iosInstallBanner").classList.add("hidden");
+    });
+
+    // Parent access triggers (header, sidebar, and iPhone bottom bar).
     $("parentBtn").addEventListener("click", openPinModal);
+    $("sidebarParentBtn").addEventListener("click", openPinModal);
+    $("bottomParentBtn").addEventListener("click", openPinModal);
+
+    // PIN modal controls & keypad.
     $("closePinModal").addEventListener("click", closePinModal);
     $("pinModal").addEventListener("click", (e) => {
       if (e.target === $("pinModal")) closePinModal();
@@ -847,7 +1067,6 @@
 
     $("pinSubmitBtn").addEventListener("click", submitPin);
 
-    // Allow typing the PIN on physical keyboards (desktop / iPad keyboard).
     window.addEventListener("keydown", (e) => {
       if ($("pinModal").classList.contains("hidden")) return;
       if (/^\d$/.test(e.key) && state.pinBuffer.length < 8) {
@@ -863,7 +1082,7 @@
       }
     });
 
-    // Parent Dashboard navigation & quick toggles.
+    // Parent Dashboard controls.
     $("exitDashboardBtn").addEventListener("click", closeDashboard);
     $("logoutParentBtn").addEventListener("click", async () => {
       await api("/api/parent/logout", { method: "POST" });
@@ -910,7 +1129,6 @@
       }
     });
 
-    // Live Filter Tester form.
     $("testFilterForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const params = new URLSearchParams();
@@ -938,7 +1156,6 @@
       `;
     });
 
-    // Custom rule creation & filtering.
     $("addRuleForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const rule_type = $("newRuleType").value;
@@ -969,7 +1186,6 @@
       }
     });
 
-    // Activity Log controls.
     $("logActionFilter").addEventListener("change", loadLogs);
     $("refreshLogsBtn").addEventListener("click", loadLogs);
     $("clearLogsBtn").addEventListener("click", async () => {
@@ -981,7 +1197,6 @@
       }
     });
 
-    // Settings, categories, and PIN change forms.
     $("settingsForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const payload = {
@@ -1035,9 +1250,10 @@
     });
   }
 
-  /** Entry point: wire listeners, load server status, and populate the first safe feed. */
+  /** Bootstrap: wire DOM events, show iOS install tip if applicable, and load Home feed. */
   async function init() {
     bindEvents();
+    maybeShowIosInstallBanner();
     await loadStatus();
     await loadFeed();
   }

@@ -1,27 +1,38 @@
 /* ==========================================================================
-   RhymeGuard Home — Mobile-First Stylesheet
-   Design tokens, safe-area insets for notched iOS/Android screens, responsive
-   video grids, inline player layout, PIN keypad, and Parent Dashboard UI.
+   RhymeGuard Home — YouTube-Inspired iOS (iPhone & iPad) PWA Stylesheet
+   Uses YouTube's signature dark theme (#0f0f0f / #272727 / #ff0000), native
+   iOS safe-area insets, collapsible iPad/Desktop sidebar, iPhone bottom tab
+   bar, and sticky mobile video player.
    ========================================================================== */
 
 :root {
-  /* Dark-slate color palette tuned for low-glare tablet & mobile viewing */
-  --bg: #0b1120;
-  --surface: #131c31;
-  --surface-2: #1b2742;
-  --border: rgba(148, 163, 184, 0.16);
-  --text: #f1f5f9;
-  --muted: #94a3b8;
-  --primary: #3b82f6;
-  --primary-hover: #2563eb;
-  --danger: #ef4444;
-  --success: #22c55e;
+  /* YouTube Dark Theme Tokens */
+  --bg: #0f0f0f;
+  --surface: #181818;
+  --surface-2: #272727;
+  --surface-hover: #383838;
+  --input-bg: #121212;
+  --border: rgba(255, 255, 255, 0.12);
+  --text: #f1f1f1;
+  --muted: #aaaaaa;
+  --yt-red: #ff0000;
+  --yt-red-hover: #cc0000;
+  --primary: #3ea6ff;
+  --primary-hover: #65b8ff;
+  --danger: #ff4e45;
+  --success: #2ba640;
   --warning: #f59e0b;
-  --radius: 14px;
-  --radius-sm: 10px;
-  /* Respect iOS Dynamic Island / home-indicator safe areas in standalone PWA mode */
+  --radius: 12px;
+  --radius-sm: 8px;
+  --header-h: 56px;
+  --sidebar-w: 224px;
+  --sidebar-mini-w: 72px;
+  --bottom-nav-h: 54px;
+  /* Respect iPhone/iPad notch, Dynamic Island, and home indicator */
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
 }
 
 * {
@@ -34,98 +45,179 @@ html, body {
   padding: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
-  line-height: 1.45;
+  font-family: "Roboto", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  line-height: 1.4;
   min-height: 100%;
+  overscroll-behavior-y: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, select {
+  font-family: inherit;
 }
 
 .hidden {
   display: none !important;
 }
 
-/* ---- Top Bar ---- */
-.topbar {
-  position: sticky;
+/* ==========================================================================
+   YouTube Top Header Bar
+   ========================================================================== */
+.yt-header {
+  position: fixed;
   top: 0;
-  z-index: 40;
-  background: rgba(11, 17, 32, 0.92);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border-bottom: 1px solid var(--border);
+  left: 0;
+  right: 0;
+  z-index: 50;
+  background: rgba(15, 15, 15, 0.96);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   padding-top: var(--safe-top);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-.topbar-inner {
-  max-width: 1360px;
-  margin: 0 auto;
-  padding: 10px 14px;
+.yt-header-inner {
+  height: var(--header-h);
+  padding: 0 12px 0 calc(10px + var(--safe-left));
+  padding-right: calc(12px + var(--safe-right));
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 12px;
 }
 
-.brand {
+.yt-header-left,
+.yt-header-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.yt-icon-btn {
+  background: transparent;
+  border: none;
+  color: var(--text);
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 1.4rem;
+  line-height: 1;
+  transition: background 0.14s;
+}
+
+.yt-icon-btn:hover,
+.yt-icon-btn:active {
+  background: var(--surface-2);
+}
+
+.yt-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   background: none;
   border: none;
   color: var(--text);
   cursor: pointer;
-  padding: 4px;
-  flex-shrink: 0;
+  padding: 4px 6px;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.brand-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
+.yt-play-mark {
+  display: inline-flex;
+  align-items: center;
 }
 
-.brand-name {
+.yt-brand-text {
   font-weight: 700;
-  font-size: 1.05rem;
-  letter-spacing: -0.02em;
+  font-size: 1.18rem;
+  letter-spacing: -0.04em;
 }
 
-.search-bar {
+.yt-safe-tag {
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+/* YouTube Pill Search Bar */
+.yt-search-form {
   flex: 1;
+  max-width: 600px;
   display: flex;
   align-items: center;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 3px 4px 3px 14px;
+  height: 40px;
+}
+
+.mobile-search-back {
+  display: none;
+}
+
+.yt-search-box {
+  flex: 1;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  background: var(--input-bg);
+  border: 1px solid #303030;
+  border-right: none;
+  border-radius: 40px 0 0 40px;
+  padding: 0 6px 0 16px;
   min-width: 0;
-  transition: border-color 0.15s;
 }
 
-.search-bar:focus-within {
-  border-color: var(--primary);
+.yt-search-box:focus-within {
+  border-color: #1c62b9;
 }
 
-.search-bar input {
+.yt-search-box input {
   flex: 1;
   background: transparent;
   border: none;
   color: var(--text);
-  font-size: 0.98rem;
+  font-size: 1rem;
   outline: none;
   min-width: 0;
-  padding: 7px 4px;
 }
 
-.search-bar input::placeholder {
-  color: var(--muted);
+.yt-search-box input::placeholder {
+  color: #888888;
 }
 
-.search-submit {
-  background: var(--primary);
+.yt-clear-btn {
+  background: transparent;
   border: none;
-  color: #fff;
-  width: 36px;
-  height: 36px;
-  border-radius: 999px;
+  color: var(--muted);
+  font-size: 1.35rem;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.yt-clear-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+}
+
+.yt-search-submit {
+  width: 58px;
+  height: 40px;
+  background: #222222;
+  border: 1px solid #303030;
+  border-radius: 0 40px 40px 0;
+  color: var(--text);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -133,103 +225,208 @@ html, body {
   flex-shrink: 0;
 }
 
-.search-submit:hover {
-  background: var(--primary-hover);
+.yt-search-submit:hover {
+  background: #303030;
 }
 
-.parent-btn {
+.yt-parent-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: var(--surface);
+  background: var(--surface-2);
   color: var(--text);
-  border: 1px solid var(--border);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 999px;
-  padding: 8px 13px;
-  font-size: 0.88rem;
-  font-weight: 600;
+  padding: 7px 14px;
+  font-size: 0.86rem;
+  font-weight: 500;
   cursor: pointer;
+  height: 36px;
+}
+
+.yt-parent-btn:hover {
+  background: var(--surface-hover);
+}
+
+.mobile-only {
+  display: none;
+}
+
+/* ==========================================================================
+   App Shell: Collapsible Left YouTube Sidebar (iPad / Desktop) + Main View
+   ========================================================================== */
+.yt-shell {
+  display: flex;
+  padding-top: calc(var(--header-h) + var(--safe-top));
+  min-height: 100vh;
+}
+
+.yt-sidebar {
+  position: fixed;
+  top: calc(var(--header-h) + var(--safe-top));
+  left: 0;
+  bottom: 0;
+  width: var(--sidebar-w);
+  background: var(--bg);
+  padding: 10px 10px calc(24px + var(--safe-bottom));
+  overflow-y: auto;
+  z-index: 35;
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  transition: width 0.16s ease;
+}
+
+.sidebar-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sidebar-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 0.9rem;
+  font-weight: 400;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-item svg {
   flex-shrink: 0;
 }
 
-.parent-btn:hover {
+.sidebar-item:hover {
   background: var(--surface-2);
 }
 
-.icon-btn {
-  background: transparent;
-  border: none;
+.sidebar-item.active {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+
+.sidebar-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 12px 6px;
+}
+
+.sidebar-section-label {
+  font-size: 0.78rem;
+  font-weight: 600;
   color: var(--muted);
-  font-size: 1.45rem;
-  line-height: 1;
-  width: 34px;
-  height: 34px;
-  border-radius: 999px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 12px 8px;
+}
+
+/* Collapsed mini-rail sidebar state on iPad / Desktop */
+body.sidebar-collapsed .yt-sidebar {
+  width: var(--sidebar-mini-w);
+  padding: 10px 4px;
+}
+
+body.sidebar-collapsed .sidebar-item {
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px 4px;
+  font-size: 0.66rem;
   justify-content: center;
+  text-align: center;
 }
 
-.icon-btn:hover {
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.08);
+body.sidebar-collapsed .sidebar-divider,
+body.sidebar-collapsed .sidebar-section-label,
+body.sidebar-collapsed #sidebarCategories {
+  display: none;
 }
 
-/* ---- Category Chips ---- */
-.category-bar {
-  max-width: 1360px;
-  margin: 0 auto;
-  padding: 4px 14px 11px;
+.yt-main {
+  flex: 1;
+  min-width: 0;
+  margin-left: var(--sidebar-w);
+  padding-bottom: calc(36px + var(--safe-bottom));
+  transition: margin-left 0.16s ease;
+}
+
+body.sidebar-collapsed .yt-main {
+  margin-left: var(--sidebar-mini-w);
+}
+
+/* ==========================================================================
+   YouTube Sticky Category Chip Bar
+   ========================================================================== */
+.yt-chip-bar {
+  position: sticky;
+  top: calc(var(--header-h) + var(--safe-top));
+  z-index: 30;
+  background: rgba(15, 15, 15, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  padding: 10px 20px;
   display: flex;
-  gap: 8px;
+  gap: 10px;
   overflow-x: auto;
   scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
 }
 
-.category-bar::-webkit-scrollbar {
+.yt-chip-bar::-webkit-scrollbar {
   display: none;
 }
 
 .chip {
-  background: var(--surface);
+  background: var(--surface-2);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 7px 14px;
+  border: none;
+  border-radius: 8px;
+  padding: 7px 13px;
   font-size: 0.88rem;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition: background 0.14s, color 0.14s;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .chip:hover {
-  background: var(--surface-2);
+  background: var(--surface-hover);
 }
 
+/* Iconic YouTube active chip: crisp white background with dark text */
 .chip.active {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: #fff;
+  background: #f1f1f1;
+  color: #0f0f0f;
   font-weight: 600;
 }
 
-/* ---- Main Layout ---- */
-.container {
-  max-width: 1360px;
-  margin: 0 auto;
-  padding: 16px 14px calc(36px + var(--safe-bottom));
-}
-
+/* ==========================================================================
+   Feed & Authentic YouTube Video Grid
+   ========================================================================== */
 .status-banner {
+  margin: 12px 20px 0;
   background: rgba(245, 158, 11, 0.14);
   border: 1px solid rgba(245, 158, 11, 0.35);
   color: #fde68a;
-  padding: 11px 14px;
+  padding: 10px 14px;
   border-radius: var(--radius-sm);
-  margin-bottom: 16px;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
+}
+
+.feed-section,
+.topics-section {
+  padding: 12px 20px 24px;
+  max-width: 1560px;
+  margin: 0 auto;
 }
 
 .feed-header {
@@ -244,35 +441,32 @@ html, body {
 .feed-header h2 {
   margin: 0;
   font-size: 1.15rem;
+  font-weight: 700;
 }
 
 .shield-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: rgba(34, 197, 94, 0.14);
-  border: 1px solid rgba(34, 197, 94, 0.32);
-  color: #86efac;
+  background: rgba(43, 166, 64, 0.16);
+  border: 1px solid rgba(43, 166, 64, 0.36);
+  color: #7ee787;
   padding: 5px 11px;
   border-radius: 999px;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 600;
 }
 
-/* ---- Video Grid ---- */
 .video-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 24px 16px;
 }
 
 .video-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
+  background: transparent;
+  border: none;
   cursor: pointer;
-  transition: transform 0.15s ease, border-color 0.15s ease;
   display: flex;
   flex-direction: column;
   text-align: left;
@@ -280,17 +474,18 @@ html, body {
   color: inherit;
 }
 
-.video-card:hover {
-  transform: translateY(-2px);
-  border-color: rgba(59, 130, 246, 0.45);
-}
-
 .thumb-wrap {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
-  background: #020617;
+  background: #202020;
+  border-radius: 12px;
   overflow: hidden;
+  transition: border-radius 0.18s ease;
+}
+
+.video-card:hover .thumb-wrap {
+  border-radius: 4px;
 }
 
 .thumb-wrap img {
@@ -304,25 +499,51 @@ html, body {
   position: absolute;
   right: 8px;
   bottom: 8px;
-  background: rgba(2, 6, 23, 0.86);
-  color: #fff;
+  background: rgba(0, 0, 0, 0.84);
+  color: #ffffff;
   font-size: 0.75rem;
   font-weight: 600;
-  padding: 2px 6px;
-  border-radius: 5px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  letter-spacing: 0.02em;
+}
+
+.card-row {
+  display: flex;
+  gap: 12px;
+  padding-top: 12px;
+  align-items: flex-start;
+}
+
+.channel-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: 0.02em;
+  user-select: none;
 }
 
 .card-body {
-  padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
 }
 
 .card-title {
   margin: 0;
   font-size: 0.96rem;
   font-weight: 600;
+  line-height: 1.32;
+  color: var(--text);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -330,20 +551,58 @@ html, body {
 }
 
 .card-channel {
-  font-size: 0.84rem;
-  color: #cbd5e1;
+  font-size: 0.83rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .card-meta {
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   color: var(--muted);
+}
+
+/* Explore Topics Grid */
+.topics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.topic-tile {
+  border: none;
+  border-radius: 14px;
+  padding: 22px 16px;
+  text-align: left;
+  color: #ffffff;
+  font-size: 1.02rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 108px;
+  justify-content: space-between;
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.topic-tile:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.08);
+}
+
+.topic-tile-sub {
+  font-size: 0.78rem;
+  font-weight: 500;
+  opacity: 0.85;
 }
 
 /* Skeleton Loader */
 .skeleton {
-  background: linear-gradient(90deg, var(--surface) 25%, var(--surface-2) 50%, var(--surface) 75%);
+  background: linear-gradient(90deg, #1f1f1f 25%, #2c2c2c 50%, #1f1f1f 75%);
   background-size: 200% 100%;
-  animation: shimmer 1.3s infinite;
+  animation: shimmer 1.25s infinite;
 }
 
 @keyframes shimmer {
@@ -352,59 +611,87 @@ html, body {
 }
 
 .skeleton-card {
-  border-radius: var(--radius);
-  overflow: hidden;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  display: flex;
+  flex-direction: column;
 }
 
 .skeleton-thumb {
   width: 100%;
   aspect-ratio: 16 / 9;
+  border-radius: 12px;
+}
+
+.skeleton-meta-row {
+  display: flex;
+  gap: 12px;
+  padding-top: 12px;
+}
+
+.skeleton-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.skeleton-lines {
+  flex: 1;
 }
 
 .skeleton-line {
   height: 14px;
-  border-radius: 6px;
-  margin: 12px;
+  border-radius: 5px;
+  margin-bottom: 8px;
 }
 
 .skeleton-line.short {
-  width: 55%;
-  margin-top: 0;
+  width: 60%;
 }
 
-/* ---- Watch View ---- */
-.back-btn {
-  background: var(--surface);
+/* ==========================================================================
+   YouTube Watch View (iPad/Desktop 2-Column + iPhone Sticky Player)
+   ========================================================================== */
+.watch-section {
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 12px 20px 28px;
+}
+
+.watch-top-nav {
+  margin-bottom: 10px;
+}
+
+.yt-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface-2);
   color: var(--text);
-  border: 1px solid var(--border);
+  border: none;
   border-radius: 999px;
-  padding: 8px 15px;
-  font-size: 0.9rem;
+  padding: 8px 14px;
+  font-size: 0.88rem;
   font-weight: 600;
   cursor: pointer;
-  margin-bottom: 14px;
 }
 
-.back-btn:hover {
-  background: var(--surface-2);
+.yt-pill-btn:hover {
+  background: var(--surface-hover);
 }
 
 .watch-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr) 390px;
+  gap: 24px;
   align-items: start;
 }
 
 .player-frame-wrap {
   width: 100%;
   aspect-ratio: 16 / 9;
-  background: #000;
-  border-radius: var(--radius);
+  background: #000000;
+  border-radius: 12px;
   overflow: hidden;
-  border: 1px solid var(--border);
 }
 
 .player-frame-wrap iframe {
@@ -415,55 +702,93 @@ html, body {
 
 .video-meta-panel {
   margin-top: 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 16px;
 }
 
 .watch-title {
-  margin: 0 0 8px;
-  font-size: 1.2rem;
-  line-height: 1.3;
+  margin: 0 0 12px;
+  font-size: 1.24rem;
+  font-weight: 700;
+  line-height: 1.32;
 }
 
-.watch-submeta {
+.watch-channel-row {
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
   align-items: center;
-  margin-bottom: 10px;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.watch-channel-info {
+  flex: 1;
+  min-width: 0;
 }
 
 .watch-channel {
   font-weight: 600;
-  color: #93c5fd;
+  font-size: 0.98rem;
+  color: var(--text);
 }
 
 .watch-stats {
   color: var(--muted);
-  font-size: 0.88rem;
+  font-size: 0.82rem;
+}
+
+.yt-shield-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(43, 166, 64, 0.16);
+  color: #7ee787;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.watch-desc-box {
+  background: var(--surface-2);
+  border-radius: 12px;
+  padding: 12px 14px;
 }
 
 .watch-desc {
   margin: 0;
-  color: #cbd5e1;
-  font-size: 0.9rem;
+  color: #e2e2e2;
+  font-size: 0.88rem;
   white-space: pre-line;
-  max-height: 140px;
-  overflow-y: auto;
+  word-break: break-word;
+}
+
+.watch-desc.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.desc-toggle-btn {
+  background: none;
+  border: none;
+  color: var(--text);
+  font-weight: 600;
+  font-size: 0.86rem;
+  padding: 6px 0 0;
+  cursor: pointer;
 }
 
 .related-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 .related-header h2 {
   margin: 0;
   font-size: 1rem;
+  font-weight: 700;
 }
 
 .related-list {
@@ -474,34 +799,29 @@ html, body {
 
 .related-card {
   display: grid;
-  grid-template-columns: 144px minmax(0, 1fr);
+  grid-template-columns: 168px minmax(0, 1fr);
   gap: 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  padding: 6px;
+  background: transparent;
+  border: none;
+  padding: 0;
   cursor: pointer;
   text-align: left;
   color: inherit;
 }
 
-.related-card:hover {
-  border-color: rgba(59, 130, 246, 0.45);
-}
-
 .related-thumb {
   position: relative;
   aspect-ratio: 16 / 9;
-  border-radius: 7px;
+  border-radius: 8px;
   overflow: hidden;
-  background: #020617;
+  background: #202020;
 }
 
 .related-thumb img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  display: block;
 }
 
 .related-info {
@@ -512,8 +832,9 @@ html, body {
 }
 
 .related-title {
-  font-size: 0.86rem;
+  font-size: 0.88rem;
   font-weight: 600;
+  line-height: 1.3;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -528,13 +849,64 @@ html, body {
   text-overflow: ellipsis;
 }
 
-/* ---- State Cards (Blocked / Quiet / Error) ---- */
+/* ==========================================================================
+   iPhone Bottom Navigation Bar & iOS Install Guide Banner
+   ========================================================================== */
+.yt-bottom-nav {
+  display: none;
+}
+
+.ios-install-banner {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--bottom-nav-h) + var(--safe-bottom) + 12px);
+  z-index: 65;
+  background: #212121;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 16px;
+  padding: 12px 12px 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+  max-width: 460px;
+  margin: 0 auto;
+}
+
+.ios-install-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.ios-install-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.84rem;
+}
+
+.ios-install-text span {
+  color: #cccccc;
+}
+
+.inline-svg {
+  vertical-align: -2px;
+  color: var(--primary);
+}
+
+/* ==========================================================================
+   State Cards, Buttons, PIN Modal & Parent Dashboard
+   ========================================================================== */
 .state-card {
-  max-width: 520px;
-  margin: 40px auto;
+  max-width: 500px;
+  margin: 36px auto;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 16px;
   padding: 28px 22px;
   text-align: center;
 }
@@ -546,7 +918,7 @@ html, body {
 
 .state-card h3 {
   margin: 0 0 8px;
-  font-size: 1.2rem;
+  font-size: 1.18rem;
 }
 
 .state-card p {
@@ -554,12 +926,11 @@ html, body {
   color: var(--muted);
 }
 
-/* ---- Buttons & Inputs ---- */
 .btn {
   border: none;
-  border-radius: 10px;
-  padding: 10px 16px;
-  font-size: 0.92rem;
+  border-radius: 999px;
+  padding: 10px 18px;
+  font-size: 0.9rem;
   font-weight: 600;
   cursor: pointer;
   display: inline-flex;
@@ -569,18 +940,21 @@ html, body {
 }
 
 .btn-primary {
-  background: var(--primary);
-  color: #fff;
+  background: var(--yt-red);
+  color: #ffffff;
 }
 
 .btn-primary:hover {
-  background: var(--primary-hover);
+  background: var(--yt-red-hover);
 }
 
 .btn-secondary {
   background: var(--surface-2);
   color: var(--text);
-  border: 1px solid var(--border);
+}
+
+.btn-secondary:hover {
+  background: var(--surface-hover);
 }
 
 .btn-ghost {
@@ -595,13 +969,13 @@ html, body {
 }
 
 .btn-danger {
-  background: rgba(239, 68, 68, 0.16);
-  color: #fca5a5;
-  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(255, 78, 69, 0.16);
+  color: #ff8a80;
+  border: 1px solid rgba(255, 78, 69, 0.35);
 }
 
 .btn-sm {
-  padding: 6px 11px;
+  padding: 6px 12px;
   font-size: 0.82rem;
 }
 
@@ -611,24 +985,25 @@ html, body {
 
 .muted {
   color: var(--muted);
-  font-size: 0.88rem;
+  font-size: 0.86rem;
   margin: 4px 0;
 }
 
 .error-text {
-  color: #fca5a5;
+  color: #ff8a80;
   font-size: 0.88rem;
   text-align: center;
   margin: 8px 0;
 }
 
-/* ---- PIN Modal ---- */
+/* PIN Modal */
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(2, 6, 23, 0.78);
-  backdrop-filter: blur(6px);
-  z-index: 80;
+  background: rgba(0, 0, 0, 0.8);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  z-index: 90;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -637,10 +1012,10 @@ html, body {
 
 .modal-card {
   width: 100%;
-  max-width: 360px;
-  background: var(--surface);
+  max-width: 356px;
+  background: #1a1a1a;
   border: 1px solid var(--border);
-  border-radius: 18px;
+  border-radius: 20px;
   padding: 20px;
 }
 
@@ -667,13 +1042,13 @@ html, body {
 .pin-dot {
   width: 14px;
   height: 14px;
-  border-radius: 999px;
+  border-radius: 50%;
   border: 2px solid var(--muted);
 }
 
 .pin-dot.filled {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--yt-red);
+  border-color: var(--yt-red);
 }
 
 .keypad {
@@ -685,8 +1060,8 @@ html, body {
 
 .keypad button {
   height: 54px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
+  border-radius: 14px;
+  border: none;
   background: var(--surface-2);
   color: var(--text);
   font-size: 1.25rem;
@@ -696,7 +1071,7 @@ html, body {
 
 .keypad button:active {
   transform: scale(0.96);
-  background: var(--primary);
+  background: var(--yt-red);
 }
 
 .keypad .key-muted {
@@ -704,11 +1079,11 @@ html, body {
   color: var(--muted);
 }
 
-/* ---- Parent Dashboard ---- */
+/* Parent Dashboard Overlay */
 .dashboard-overlay {
   position: fixed;
   inset: 0;
-  z-index: 70;
+  z-index: 80;
   background: var(--bg);
   display: flex;
   flex-direction: column;
@@ -732,6 +1107,12 @@ html, body {
   gap: 10px;
 }
 
+.dash-brand-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+}
+
 .dashboard-title-wrap h2 {
   margin: 0;
   font-size: 1.05rem;
@@ -747,19 +1128,19 @@ html, body {
   font-size: 0.74rem;
   padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(34, 197, 94, 0.16);
-  color: #86efac;
+  background: rgba(43, 166, 64, 0.2);
+  color: #7ee787;
   font-weight: 600;
 }
 
 .mini-pill.paused {
-  background: rgba(245, 158, 11, 0.18);
+  background: rgba(245, 158, 11, 0.2);
   color: #fde68a;
 }
 
 .dashboard-tabs {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   padding: 10px 16px;
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
@@ -768,26 +1149,27 @@ html, body {
 }
 
 .tab-btn {
-  background: var(--surface);
-  color: var(--muted);
-  border: 1px solid var(--border);
-  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: none;
+  border-radius: 8px;
   padding: 8px 15px;
   font-size: 0.88rem;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
 }
 
 .tab-btn.active {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: #fff;
+  background: #f1f1f1;
+  color: #0f0f0f;
+  font-weight: 600;
 }
 
 .dashboard-body {
   flex: 1;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding: 16px;
   padding-bottom: calc(36px + var(--safe-bottom));
 }
@@ -835,9 +1217,9 @@ html, body {
   line-height: 1.1;
 }
 
-.accent-red { color: #f87171; }
-.accent-green { color: #4ade80; }
-.accent-blue { color: #60a5fa; }
+.accent-red { color: #ff6e66; }
+.accent-green { color: #7ee787; }
+.accent-blue { color: var(--primary); }
 
 .dash-card {
   background: var(--surface);
@@ -880,10 +1262,11 @@ html, body {
 
 .toggle-switch {
   appearance: none;
+  -webkit-appearance: none;
   width: 50px;
   height: 28px;
   border-radius: 999px;
-  background: #334155;
+  background: #3f3f3f;
   position: relative;
   cursor: pointer;
   flex-shrink: 0;
@@ -898,12 +1281,12 @@ html, body {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: #fff;
+  background: #ffffff;
   transition: transform 0.15s;
 }
 
 .toggle-switch:checked {
-  background: var(--primary);
+  background: var(--yt-red);
 }
 
 .toggle-switch:checked::after {
@@ -937,8 +1320,8 @@ html, body {
 }
 
 .segmented button.active {
-  background: var(--primary);
-  color: #fff;
+  background: #f1f1f1;
+  color: #0f0f0f;
 }
 
 .url-copy-box {
@@ -956,7 +1339,7 @@ html, body {
 
 .url-copy-box code {
   font-size: 1rem;
-  color: #93c5fd;
+  color: var(--primary);
   word-break: break-all;
 }
 
@@ -997,7 +1380,7 @@ html, body {
 .guide-box ol {
   margin: 0;
   padding-left: 18px;
-  color: #cbd5e1;
+  color: #d4d4d4;
   font-size: 0.85rem;
 }
 
@@ -1005,7 +1388,7 @@ html, body {
   margin-bottom: 6px;
 }
 
-/* ---- Forms & Rules ---- */
+/* Dashboard Forms, Rules & Logs */
 .inline-form, .rules-toolbar, .toolbar-inline {
   display: flex;
   gap: 8px;
@@ -1021,10 +1404,10 @@ html, body {
 .settings-form input[type="text"],
 .settings-form input[type="password"],
 .settings-form input[type="time"] {
-  background: var(--bg);
-  border: 1px solid var(--border);
+  background: var(--input-bg);
+  border: 1px solid #303030;
   color: var(--text);
-  border-radius: 9px;
+  border-radius: 10px;
   padding: 9px 12px;
   font-size: 0.9rem;
   flex: 1;
@@ -1062,15 +1445,15 @@ html, body {
 }
 
 .test-result.blocked {
-  background: rgba(239, 68, 68, 0.14);
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  color: #fecaca;
+  background: rgba(255, 78, 69, 0.14);
+  border: 1px solid rgba(255, 78, 69, 0.35);
+  color: #ffb4ae;
 }
 
 .test-result.allowed {
-  background: rgba(34, 197, 94, 0.14);
-  border: 1px solid rgba(34, 197, 94, 0.35);
-  color: #bbf7d0;
+  background: rgba(43, 166, 64, 0.16);
+  border: 1px solid rgba(43, 166, 64, 0.36);
+  color: #a7f3d0;
 }
 
 .rules-list, .logs-list, .categories-editor {
@@ -1109,10 +1492,10 @@ html, body {
   border-radius: 6px;
 }
 
-.badge-block_channel { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+.badge-block_channel { background: rgba(255, 78, 69, 0.2); color: #ff8a80; }
 .badge-block_keyword { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
-.badge-allow_channel, .badge-allow_video { background: rgba(34, 197, 94, 0.2); color: #86efac; }
-.badge-builtin { background: rgba(148, 163, 184, 0.16); color: var(--muted); }
+.badge-allow_channel, .badge-allow_video { background: rgba(43, 166, 64, 0.22); color: #7ee787; }
+.badge-builtin { background: rgba(255, 255, 255, 0.1); color: var(--muted); }
 
 .rule-actions {
   display: flex;
@@ -1158,25 +1541,27 @@ html, body {
   color: var(--text);
 }
 
-/* ---- Toast ---- */
+/* Toast */
 .toast {
   position: fixed;
   left: 50%;
-  bottom: calc(22px + var(--safe-bottom));
+  bottom: calc(var(--bottom-nav-h) + var(--safe-bottom) + 18px);
   transform: translateX(-50%);
-  background: #1e293b;
-  color: #f8fafc;
-  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: #f1f1f1;
+  color: #0f0f0f;
   padding: 10px 18px;
   border-radius: 999px;
-  font-size: 0.9rem;
-  font-weight: 500;
+  font-size: 0.88rem;
+  font-weight: 600;
   z-index: 120;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+  white-space: nowrap;
 }
 
-/* ---- Mobile & Tablet Responsiveness ---- */
-@media (max-width: 920px) {
+/* ==========================================================================
+   iPad Portrait & Medium Tablet Breakpoint (<= 1060px)
+   ========================================================================== */
+@media (max-width: 1060px) {
   .watch-layout {
     grid-template-columns: 1fr;
   }
@@ -1188,18 +1573,196 @@ html, body {
   }
 }
 
-@media (max-width: 600px) {
-  .brand-name,
-  .parent-btn-label {
+@media (max-width: 1024px) and (min-width: 768px) {
+  /* Default iPad portrait to compact YouTube mini-rail unless expanded */
+  .yt-sidebar {
+    width: var(--sidebar-mini-w);
+    padding: 10px 4px;
+  }
+  .yt-sidebar .sidebar-item {
+    flex-direction: column;
+    gap: 5px;
+    padding: 12px 4px;
+    font-size: 0.66rem;
+    justify-content: center;
+    text-align: center;
+  }
+  .yt-sidebar .sidebar-divider,
+  .yt-sidebar .sidebar-section-label,
+  .yt-sidebar #sidebarCategories {
     display: none;
+  }
+  .yt-main {
+    margin-left: var(--sidebar-mini-w);
+  }
+  /* When user taps hamburger on iPad, expand sidebar cleanly */
+  body.sidebar-expanded-tablet .yt-sidebar {
+    width: var(--sidebar-w);
+    padding: 10px 10px calc(24px + var(--safe-bottom));
+    box-shadow: 8px 0 28px rgba(0, 0, 0, 0.65);
+  }
+  body.sidebar-expanded-tablet .yt-sidebar .sidebar-item {
+    flex-direction: row;
+    gap: 18px;
+    padding: 10px 12px;
+    font-size: 0.9rem;
+    justify-content: flex-start;
+    text-align: left;
+  }
+  body.sidebar-expanded-tablet .yt-sidebar .sidebar-divider,
+  body.sidebar-expanded-tablet .yt-sidebar .sidebar-section-label,
+  body.sidebar-expanded-tablet .yt-sidebar #sidebarCategories {
+    display: flex;
+  }
+}
+
+/* ==========================================================================
+   iPhone & Small Mobile Layout (<= 767px) — Native YouTube iOS Experience
+   ========================================================================== */
+@media (max-width: 767px) {
+  .desktop-only {
+    display: none !important;
+  }
+  .mobile-only {
+    display: inline-flex;
+  }
+
+  /* Hide sidebar and switch to YouTube iOS Bottom Tab Bar */
+  .yt-sidebar {
+    display: none;
+  }
+  .yt-main {
+    margin-left: 0 !important;
+    padding-bottom: calc(var(--bottom-nav-h) + var(--safe-bottom) + 20px);
+  }
+
+  /* Expandable mobile search bar (matches YouTube iOS) */
+  .yt-search-form {
+    display: none;
+  }
+  .yt-header.mobile-search-active .yt-header-left,
+  .yt-header.mobile-search-active .yt-header-right {
+    display: none;
+  }
+  .yt-header.mobile-search-active .yt-search-form {
+    display: flex;
+    max-width: none;
+    width: 100%;
+    gap: 6px;
+  }
+  .yt-header.mobile-search-active .mobile-search-back {
+    display: inline-flex;
+    flex-shrink: 0;
+  }
+  .yt-header.mobile-search-active .yt-search-submit {
+    width: 44px;
+  }
+
+  .yt-parent-btn {
+    padding: 0;
+    width: 36px;
+    height: 36px;
+    justify-content: center;
+  }
+  .yt-parent-label {
+    display: none;
+  }
+
+  .yt-chip-bar {
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  /* Edge-to-edge thumbnails on iPhone just like YouTube iOS */
+  .feed-section {
+    padding: 4px 0 20px;
+  }
+  .feed-header {
+    padding: 8px 12px 0;
   }
   .video-grid {
     grid-template-columns: 1fr;
+    gap: 20px;
   }
-  .topbar-inner {
-    padding: 8px 10px;
+  .thumb-wrap,
+  .skeleton-thumb {
+    border-radius: 0;
   }
-  .parent-btn {
-    padding: 8px 10px;
+  .card-row,
+  .skeleton-meta-row {
+    padding: 10px 12px 0;
+  }
+  .topics-section {
+    padding: 12px;
+  }
+  .topics-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  /* Sticky full-bleed player on iPhone while scrolling Up Next */
+  .watch-section {
+    padding: 0 0 20px;
+  }
+  .watch-top-nav {
+    padding: 8px 12px 6px;
+    margin-bottom: 0;
+  }
+  .player-sticky-wrap {
+    position: sticky;
+    top: calc(var(--header-h) + var(--safe-top));
+    z-index: 25;
+    background: #000000;
+  }
+  .player-frame-wrap {
+    border-radius: 0;
+  }
+  .video-meta-panel {
+    padding: 12px 12px 4px;
+    margin-top: 0;
+  }
+  .watch-title {
+    font-size: 1.08rem;
+  }
+  .watch-related {
+    padding: 0 12px;
+  }
+  .related-card {
+    grid-template-columns: 148px minmax(0, 1fr);
+  }
+
+  /* Fixed translucent Bottom Tab Bar above iPhone Home Indicator */
+  .yt-bottom-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    background: rgba(15, 15, 15, 0.96);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    padding-bottom: var(--safe-bottom);
+  }
+
+  .bottom-nav-item {
+    height: var(--bottom-nav-h);
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-size: 0.68rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .bottom-nav-item.active {
+    color: #ffffff;
+    font-weight: 600;
   }
 }

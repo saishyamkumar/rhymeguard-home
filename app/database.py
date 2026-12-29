@@ -457,6 +457,39 @@ class Database:
                 ).fetchall()
         return [dict(r) for r in rows]
 
+    def get_recent_watched(self, limit: int = 30) -> List[Dict[str, Any]]:
+        """
+        Return the most recently watched unique videos (newest first) for the
+        kid-facing YouTube History tab.
+        """
+        limit = max(1, min(limit, 100))
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT video_id, title, channel, MAX(created_at) AS watched_at
+                FROM activity_log
+                WHERE action = 'watched' AND video_id != ''
+                GROUP BY video_id
+                ORDER BY watched_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "id": r["video_id"],
+                "title": r["title"] or "Watched Video",
+                "channel": r["channel"] or "YouTube Channel",
+                "channelId": "",
+                "thumbnail": f"https://i.ytimg.com/vi/{r['video_id']}/hqdefault.jpg",
+                "duration": "",
+                "views": "",
+                "published": "",
+                "watched_at": r["watched_at"],
+            }
+            for r in rows
+        ]
+
     def clear_logs(self) -> None:
         """Remove all rows from the activity log."""
         with self._lock, self._connect() as conn:

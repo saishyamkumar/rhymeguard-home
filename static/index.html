@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="RhymeGuard" />
+  <title>RhymeGuard Tube</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+  <link rel="apple-touch-icon" href="/icons/icon.svg" />
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <!-- Top App Bar -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <button id="brandBtn" class="brand" type="button" aria-label="Go to home feed">
+        <img src="/icons/icon.svg" alt="" class="brand-icon" />
+        <span id="appTitle" class="brand-name">RhymeGuard</span>
+      </button>
+
+      <form id="searchForm" class="search-bar" role="search">
+        <input
+          id="searchInput"
+          type="search"
+          placeholder="Search videos..."
+          autocomplete="off"
+          enterkeyhint="search"
+        />
+        <button id="clearSearchBtn" type="button" class="icon-btn hidden" aria-label="Clear search">&times;</button>
+        <button type="submit" class="search-submit" aria-label="Search">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M20 20l-3.5-3.5" stroke-linecap="round" />
+          </svg>
+        </button>
+      </form>
+
+      <button id="parentBtn" class="parent-btn" type="button" title="Parent Dashboard">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="4" y="11" width="16" height="10" rx="2" />
+          <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+        </svg>
+        <span class="parent-btn-label">Parents</span>
+      </button>
+    </div>
+
+    <!-- Safe Category Chips -->
+    <nav id="categoryBar" class="category-bar" aria-label="Video categories"></nav>
+  </header>
+
+  <!-- Main Content -->
+  <main id="mainView" class="container">
+    <!-- Filter Status Banner -->
+    <div id="statusBanner" class="status-banner hidden"></div>
+
+    <!-- Watch View (inline responsive player + safe Up Next) -->
+    <section id="watchSection" class="watch-section hidden">
+      <button id="backToFeedBtn" class="back-btn" type="button">&larr; Back to videos</button>
+      <div class="watch-layout">
+        <div class="watch-primary">
+          <div class="player-frame-wrap">
+            <iframe
+              id="ytPlayer"
+              title="YouTube video player"
+              frameborder="0"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+              allowfullscreen
+            ></iframe>
+          </div>
+          <div class="video-meta-panel">
+            <h1 id="watchTitle" class="watch-title"></h1>
+            <div class="watch-submeta">
+              <span id="watchChannel" class="watch-channel"></span>
+              <span id="watchStats" class="watch-stats"></span>
+            </div>
+            <p id="watchDesc" class="watch-desc"></p>
+          </div>
+        </div>
+        <aside class="watch-related">
+          <div class="related-header">
+            <h2>Up Next</h2>
+            <span id="relatedFilteredPill" class="mini-pill hidden"></span>
+          </div>
+          <div id="relatedList" class="related-list"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Feed / Search Grid -->
+    <section id="feedSection">
+      <div id="feedHeader" class="feed-header hidden">
+        <h2 id="feedHeading"></h2>
+        <span id="filteredBadge" class="shield-badge hidden"></span>
+      </div>
+      <div id="loadingGrid" class="video-grid hidden"></div>
+      <div id="videoGrid" class="video-grid"></div>
+      <div id="emptyState" class="state-card hidden"></div>
+    </section>
+  </main>
+
+  <!-- Parent PIN Modal -->
+  <div id="pinModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pinModalTitle">
+    <div class="modal-card pin-card">
+      <div class="modal-head">
+        <h2 id="pinModalTitle">Parent Access</h2>
+        <button id="closePinModal" class="icon-btn" type="button" aria-label="Close">&times;</button>
+      </div>
+      <p class="muted" id="pinHint">Enter your Parent PIN to manage nursery rhyme filters.</p>
+      <div id="pinDots" class="pin-dots"></div>
+      <div id="pinError" class="error-text hidden"></div>
+      <div class="keypad" id="pinKeypad">
+        <button type="button" data-digit="1">1</button>
+        <button type="button" data-digit="2">2</button>
+        <button type="button" data-digit="3">3</button>
+        <button type="button" data-digit="4">4</button>
+        <button type="button" data-digit="5">5</button>
+        <button type="button" data-digit="6">6</button>
+        <button type="button" data-digit="7">7</button>
+        <button type="button" data-digit="8">8</button>
+        <button type="button" data-digit="9">9</button>
+        <button type="button" data-action="clear" class="key-muted">Clear</button>
+        <button type="button" data-digit="0">0</button>
+        <button type="button" data-action="back" class="key-muted">&larr;</button>
+      </div>
+      <button id="pinSubmitBtn" class="btn btn-primary btn-block" type="button">Unlock Dashboard</button>
+    </div>
+  </div>
+
+  <!-- Parent Dashboard Overlay -->
+  <section id="parentDashboard" class="dashboard-overlay hidden" aria-label="Parent Dashboard">
+    <div class="dashboard-topbar">
+      <div class="dashboard-title-wrap">
+        <img src="/icons/icon.svg" alt="" class="brand-icon" />
+        <div>
+          <h2>Parent Dashboard</h2>
+          <span id="dashFilterBadge" class="mini-pill"></span>
+        </div>
+      </div>
+      <div class="dashboard-actions">
+        <button id="exitDashboardBtn" class="btn btn-secondary" type="button">Back to App</button>
+        <button id="logoutParentBtn" class="btn btn-ghost" type="button">Lock</button>
+      </div>
+    </div>
+
+    <div class="dashboard-tabs" role="tablist">
+      <button class="tab-btn active" data-tab="overview" type="button">Overview &amp; Setup</button>
+      <button class="tab-btn" data-tab="rules" type="button">Filter Rules</button>
+      <button class="tab-btn" data-tab="logs" type="button">Activity Log</button>
+      <button class="tab-btn" data-tab="settings" type="button">Settings</button>
+    </div>
+
+    <div class="dashboard-body">
+      <!-- Overview Tab -->
+      <div id="tab-overview" class="tab-panel">
+        <div id="defaultPinAlert" class="alert-banner hidden">
+          <span>You are using the default PIN (<strong>1234</strong>). Change it in the <strong>Settings</strong> tab.</span>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span class="stat-label">Blocked Today</span>
+            <strong id="statBlockedToday" class="stat-value accent-red">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Total Blocked</span>
+            <strong id="statTotalBlocked" class="stat-value">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Watched Today</span>
+            <strong id="statWatchedToday" class="stat-value accent-green">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Active Rules</span>
+            <strong id="statActiveRules" class="stat-value accent-blue">0</strong>
+          </div>
+        </div>
+
+        <div class="dash-card">
+          <h3>Quick Controls</h3>
+          <div class="quick-controls">
+            <label class="switch-row">
+              <div>
+                <strong>Nursery Rhyme Filter</strong>
+                <p class="muted">Blocks nursery rhyme channels, titles, tags, and search queries.</p>
+              </div>
+              <input id="quickFilterToggle" type="checkbox" class="toggle-switch" />
+            </label>
+            <div class="strictness-row">
+              <div>
+                <strong>Strictness Level</strong>
+                <p class="muted">Controls how aggressively smart heuristics catch unlisted nursery rhyme channels.</p>
+              </div>
+              <div class="segmented" id="strictnessGroup">
+                <button type="button" data-level="relaxed">Relaxed</button>
+                <button type="button" data-level="standard">Standard</button>
+                <button type="button" data-level="strict">Strict</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="dash-card">
+          <h3>Connect Phones &amp; Tablets on Your Home Wi-Fi</h3>
+          <p class="muted">Open this address in Safari (iPhone/iPad) or Chrome (Android) on the same Wi-Fi network:</p>
+          <div class="url-copy-box">
+            <code id="lanPrimaryUrl">http://localhost:8080</code>
+            <button id="copyUrlBtn" class="btn btn-primary btn-sm" type="button">Copy URL</button>
+          </div>
+          <div id="allLanUrls" class="url-pills"></div>
+
+          <div class="setup-guides">
+            <div class="guide-box">
+              <h4>iPhone &amp; iPad Setup</h4>
+              <ol>
+                <li>Open the URL above in <strong>Safari</strong>.</li>
+                <li>Tap <strong>Share</strong> &rarr; <strong>Add to Home Screen</strong> so it runs full-screen like an app.</li>
+                <li>Go to <strong>Settings &rarr; Screen Time &rarr; Content &amp; Privacy Restrictions</strong> to block/remove the official YouTube app and limit <code>youtube.com</code>.</li>
+              </ol>
+            </div>
+            <div class="guide-box">
+              <h4>Android Phone &amp; Tablet Setup</h4>
+              <ol>
+                <li>Open the URL above in <strong>Chrome</strong>.</li>
+                <li>Tap the menu (&vellip;) &rarr; <strong>Add to Home screen / Install app</strong>.</li>
+                <li>Use <strong>Google Family Link</strong> to block the official YouTube app and <code>youtube.com</code> in Chrome.</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+
+        <div class="dash-card">
+          <h3>Top Block Reasons</h3>
+          <div id="topReasonsList" class="reasons-list muted">No blocked activity yet.</div>
+        </div>
+      </div>
+
+      <!-- Rules Tab -->
+      <div id="tab-rules" class="tab-panel hidden">
+        <div class="dash-card">
+          <h3>Live Filter Tester</h3>
+          <p class="muted">Test any YouTube link, video title, or channel name against your active rules.</p>
+          <form id="testFilterForm" class="inline-form">
+            <input id="testUrlInput" type="text" placeholder="YouTube URL or Video ID (optional)" />
+            <input id="testTitleInput" type="text" placeholder="Or type a video title (e.g. Wheels on the Bus)" />
+            <input id="testChannelInput" type="text" placeholder="Channel name (optional)" />
+            <button type="submit" class="btn btn-primary">Test Filter</button>
+          </form>
+          <div id="testResultBox" class="test-result hidden"></div>
+        </div>
+
+        <div class="dash-card">
+          <h3>Add Custom Rule</h3>
+          <form id="addRuleForm" class="inline-form">
+            <select id="newRuleType">
+              <option value="block_channel">Block Channel</option>
+              <option value="block_keyword">Block Keyword / Phrase</option>
+              <option value="allow_channel">Allow Channel (Override)</option>
+              <option value="allow_video">Allow Video URL / ID (Override)</option>
+            </select>
+            <input id="newRuleValue" type="text" placeholder="e.g. Cocomelon, wheels on the bus, or YouTube URL" required />
+            <button type="submit" class="btn btn-primary">Add Rule</button>
+          </form>
+        </div>
+
+        <div class="dash-card">
+          <div class="card-head-row">
+            <h3>Active &amp; Built-in Rules (<span id="rulesCount">0</span>)</h3>
+            <button id="resetRulesBtn" class="btn btn-ghost btn-sm" type="button">Reset Built-in Presets</button>
+          </div>
+          <div class="rules-toolbar">
+            <select id="ruleFilterType">
+              <option value="all">All Rule Types</option>
+              <option value="block_channel">Blocked Channels</option>
+              <option value="block_keyword">Blocked Keywords</option>
+              <option value="allow_channel">Allowed Channels</option>
+              <option value="allow_video">Allowed Videos</option>
+            </select>
+            <input id="ruleSearchInput" type="search" placeholder="Search rules..." />
+          </div>
+          <div id="rulesList" class="rules-list"></div>
+        </div>
+      </div>
+
+      <!-- Logs Tab -->
+      <div id="tab-logs" class="tab-panel hidden">
+        <div class="dash-card">
+          <div class="card-head-row">
+            <h3>Recent Home Network Activity</h3>
+            <div class="toolbar-inline">
+              <select id="logActionFilter">
+                <option value="">All Activity</option>
+                <option value="blocked_video">Blocked Videos</option>
+                <option value="blocked_search">Blocked Searches</option>
+                <option value="blocked_result">Filtered Results</option>
+                <option value="watched">Watched Videos</option>
+              </select>
+              <button id="refreshLogsBtn" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+              <button id="clearLogsBtn" class="btn btn-danger btn-sm" type="button">Clear</button>
+            </div>
+          </div>
+          <div id="logsList" class="logs-list"></div>
+        </div>
+      </div>
+
+      <!-- Settings Tab -->
+      <div id="tab-settings" class="tab-panel hidden">
+        <div class="dash-card">
+          <h3>Filtering &amp; Schedule</h3>
+          <form id="settingsForm" class="settings-form">
+            <label class="field">
+              <span>App Display Name</span>
+              <input id="setAppName" type="text" maxlength="40" />
+            </label>
+
+            <label class="switch-row">
+              <div>
+                <strong>Block Nursery Rhyme Search Queries</strong>
+                <p class="muted">Immediately stop searches like "cocomelon" or "nursery rhymes" before fetching results.</p>
+              </div>
+              <input id="setBlockQueries" type="checkbox" class="toggle-switch" />
+            </label>
+
+            <label class="switch-row">
+              <div>
+                <strong>Quiet Hours / Bedtime Pause</strong>
+                <p class="muted">Pause video browsing and playback during scheduled hours.</p>
+              </div>
+              <input id="setQuietEnabled" type="checkbox" class="toggle-switch" />
+            </label>
+
+            <div class="time-row">
+              <label class="field">
+                <span>Quiet Start</span>
+                <input id="setQuietStart" type="time" />
+              </label>
+              <label class="field">
+                <span>Quiet End</span>
+                <input id="setQuietEnd" type="time" />
+              </label>
+            </div>
+
+            <label class="field">
+              <span>YouTube Data API v3 Key (Optional)</span>
+              <input id="setApiKey" type="password" placeholder="Leave blank — works automatically without an API key" />
+              <small id="apiKeyStatus" class="muted"></small>
+            </label>
+
+            <button type="submit" class="btn btn-primary">Save Settings</button>
+          </form>
+        </div>
+
+        <div class="dash-card">
+          <h3>Safe Home Categories</h3>
+          <p class="muted">Customize the topic buttons shown on the home screen.</p>
+          <div id="categoriesEditor" class="categories-editor"></div>
+          <form id="addCategoryForm" class="inline-form">
+            <input id="newCatLabel" type="text" placeholder="Button label (e.g. Dinosaurs)" required />
+            <input id="newCatQuery" type="text" placeholder="Search query (e.g. dinosaur documentary facts)" required />
+            <button type="submit" class="btn btn-secondary">Add Topic</button>
+          </form>
+        </div>
+
+        <div class="dash-card">
+          <h3>Change Parent PIN</h3>
+          <form id="changePinForm" class="inline-form">
+            <input id="currentPinInput" type="password" inputmode="numeric" placeholder="Current PIN" required />
+            <input id="newPinInput" type="password" inputmode="numeric" placeholder="New PIN (4-8 digits)" required />
+            <button type="submit" class="btn btn-primary">Update PIN</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/js/app.js"></script>
+</body>
+</html>

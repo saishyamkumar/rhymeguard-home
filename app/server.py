@@ -1,6 +1,13 @@
 """
 HTTP server and REST API for RhymeGuard Home.
-Uses Python's built-in ThreadingHTTPServer (zero third-party dependencies).
+
+Built on Python's standard library `ThreadingHTTPServer` (zero external
+dependencies). Serves:
+  1. Static PWA assets from `static/` (with path-traversal protection).
+  2. Public kid-facing endpoints (`/api/status`, `/api/feed`, `/api/search`,
+     `/api/video/<id>`) that enforce nursery rhyme filtering and Quiet Hours.
+  3. Parent-only endpoints (`/api/parent/*`) guarded by an HttpOnly session
+     cookie issued after verifying the PBKDF2-hashed Parent PIN.
 """
 
 import json
@@ -17,11 +24,12 @@ from app.filter_engine import NurseryRhymeFilter, extract_video_id, is_quiet_hou
 from app.network_info import get_network_urls
 from app.youtube_client import YouTubeClient, YouTubeClientError
 
+# Name of the HttpOnly cookie carrying the parent dashboard session token.
 SESSION_COOKIE = "rg_parent_session"
 
 
 class RhymeGuardApp:
-    """Shared application state attached to the HTTP server."""
+    """Shared application state attached to the HTTP server instance."""
 
     def __init__(
         self,
@@ -36,12 +44,15 @@ class RhymeGuardApp:
         self.yt = youtube_client or YouTubeClient()
 
     def build_filter(self) -> Tuple[NurseryRhymeFilter, Dict[str, Any]]:
+        """Build a fresh NurseryRhymeFilter from the latest database rules & settings."""
         settings = self.db.get_settings(include_secrets=True)
         rules = self.db.list_rules()
         return NurseryRhymeFilter(rules, settings), settings
 
 
 class RhymeGuardHandler(BaseHTTPRequestHandler):
+    """Per-request HTTP handler routing API calls and static PWA files."""
+
     server_version = "RhymeGuard/1.0"
 
     @property
@@ -49,18 +60,20 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         return self.server.app  # type: ignore[attr-defined]
 
     def log_message(self, format: str, *args: Any) -> None:
-        # Clean concise request log
+        """Silence access logs when `RG_QUIET_LOGS=1` (used during unit tests)."""
         if os.environ.get("RG_QUIET_LOGS") == "1":
             return
         super().log_message(format, *args)
 
     def _client_ip(self) -> str:
+        """Return the client device's LAN IP (respecting X-Forwarded-For behind a reverse proxy)."""
         forwarded = self.headers.get("X-Forwarded-For")
         if forwarded:
             return forwarded.split(",")[0].strip()
         return self.client_address[0] if self.client_address else ""
 
     def _get_session_token(self) -> Optional[str]:
+        """Extract the parent session token from the Cookie request header."""
         raw_cookie = self.headers.get("Cookie", "")
         if not raw_cookie:
             return None
@@ -73,9 +86,11 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         return morsel.value if morsel else None
 
     def _is_parent_authed(self) -> bool:
+        """Return True if the request carries a valid, non-expired parent session cookie."""
         return self.app.db.validate_session(self._get_session_token())
 
     def _read_json_body(self) -> Dict[str, Any]:
+        """Parse a bounded (<= 1 MB) JSON request body, returning `{}` on invalid input."""
         length_raw = self.headers.get("Content-Length", "0")
         try:
             length = int(length_raw)
@@ -96,6 +111,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         status: int = 200,
         extra_headers: Optional[List[Tuple[str, str]]] = None,
     ) -> None:
+        """Serialize `data` as UTF-8 JSON with `Cache-Control: no-store`."""
         body = json.dumps(data).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -108,7 +124,8 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _send_file(self, rel_path: str) -> None:
-        # Prevent path traversal
+        """Serve a static asset safely confined inside `self.app.static_dir`."""
+        # Normalize and verify the resolved path cannot escape `static_dir`.
         norm_rel = os.path.normpath("/" + rel_path).lstrip("/")
         full_path = os.path.abspath(os.path.join(self.app.static_dir, norm_rel))
         if not full_path.startswith(self.app.static_dir) or not os.path.isfile(full_path):
@@ -129,6 +146,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(content)))
+        # Keep index.html and sw.js uncached so PWA updates propagate immediately.
         if norm_rel in ("sw.js", "index.html"):
             self.send_header("Cache-Control", "no-cache")
         else:
@@ -136,7 +154,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(content)
 
-    # ---- Routing ----
+    # ---- HTTP Method Dispatchers ----
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
@@ -165,7 +183,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         elif path.startswith("/api/"):
             self._send_json({"error": "Endpoint not found"}, status=404)
         else:
-            # Static files & SPA fallback
+            # Serve the SPA entry page for client routes, otherwise look up static files.
             if path in ("/", "/parent", "/watch"):
                 self._send_file("index.html")
             else:
@@ -218,6 +236,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
     # ---- Public Kid-Facing Endpoints ----
 
     def _handle_status(self) -> None:
+        """Return app name, filter state, Quiet Hours state, and home category chips."""
         settings = self.app.db.get_settings(include_secrets=False)
         quiet = is_quiet_hours(settings)
         self._send_json(
@@ -235,6 +254,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         )
 
     def _handle_feed(self, qs: Dict[str, List[str]]) -> None:
+        """Fetch and filter videos for the selected safe home-screen category."""
         flt, settings = self.app.build_filter()
         if is_quiet_hours(settings):
             self._send_json(
@@ -249,11 +269,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
 
         categories = settings.get("home_categories") or []
         cat_id = (qs.get("category") or [""])[0].strip()
-        selected = None
-        for c in categories:
-            if c.get("id") == cat_id:
-                selected = c
-                break
+        selected = next((c for c in categories if c.get("id") == cat_id), None)
         if selected is None and categories:
             selected = categories[0]
 
@@ -266,6 +282,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc), "videos": [], "filtered_count": 0}, status=502)
             return
 
+        # Filter every feed video server-side before returning results to the client.
         allowed: List[Dict[str, Any]] = []
         filtered_count = 0
         for v in raw_videos:
@@ -285,6 +302,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         )
 
     def _handle_search(self, qs: Dict[str, List[str]]) -> None:
+        """Block nursery rhyme search queries upfront and strip matching videos from results."""
         query = (qs.get("q") or [""])[0].strip()
         if not query:
             self._send_json({"query": "", "videos": [], "filtered_count": 0, "query_blocked": False})
@@ -303,7 +321,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
             )
             return
 
-        # 1. Check search query directly
+        # Stage 1: Check if the search query itself targets nursery rhymes.
         q_decision = flt.check_search_query(query)
         if q_decision.blocked:
             self.app.db.log_activity(
@@ -323,7 +341,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
             )
             return
 
-        # 2. Fetch YouTube results and filter every single video
+        # Stage 2: Fetch YouTube search results and filter every individual video.
         try:
             raw_videos = self.app.yt.search(
                 query, limit=32, api_key=settings.get("youtube_api_key", "")
@@ -334,7 +352,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
 
         allowed: List[Dict[str, Any]] = []
         filtered_count = 0
-        logged_sample = 0
+        logged_sample = 0  # Cap per-search log entries at 3 to avoid flooding the activity log.
         for v in raw_videos:
             decision = flt.check_video(v)
             if decision.blocked:
@@ -363,6 +381,11 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         )
 
     def _handle_video(self, raw_id: str) -> None:
+        """
+        Gate playback of a specific YouTube video ID.
+        Re-verifies full video metadata (including tags & description) against
+        the filter engine and strips nursery rhymes from "Up Next" suggestions.
+        """
         video_id = extract_video_id(raw_id)
         if not video_id:
             self._send_json({"error": "Invalid YouTube video ID"}, status=400)
@@ -412,7 +435,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
             )
             return
 
-        # Filter related videos too so nursery rhymes never appear in Up Next!
+        # Filter related videos so nursery rhymes never sneak into "Up Next".
         safe_related = []
         related_filtered = 0
         for rel in raw_related:
@@ -429,6 +452,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
             client_ip=self._client_ip(),
         )
 
+        # Use privacy-enhanced embed with `rel=0` & `playsinline=1` for mobile Safari/Chrome.
         embed_url = (
             f"https://www.youtube-nocookie.com/embed/{video_id}"
             "?autoplay=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3"
@@ -446,12 +470,14 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
     # ---- Parent Auth & Dashboard Endpoints ----
 
     def _require_parent(self) -> bool:
+        """Guard helper that sends HTTP 401 when the caller lacks a valid parent session."""
         if not self._is_parent_authed():
             self._send_json({"error": "Parent PIN required"}, status=401)
             return False
         return True
 
     def _handle_parent_login(self) -> None:
+        """Verify Parent PIN and issue a 24-hour HttpOnly session cookie."""
         body = self._read_json_body()
         pin = str(body.get("pin", "")).strip()
         if not self.app.db.verify_pin(pin):
@@ -465,11 +491,13 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         )
 
     def _handle_parent_logout(self) -> None:
+        """Revoke the server-side session token and expire the browser cookie."""
         self.app.db.delete_session(self._get_session_token())
         cookie_val = f"{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
         self._send_json({"ok": True}, extra_headers=[("Set-Cookie", cookie_val)])
 
     def _handle_parent_change_pin(self) -> None:
+        """Verify the current PIN and replace it with a new 4-to-8-digit numeric PIN."""
         if not self._require_parent():
             return
         body = self._read_json_body()
@@ -485,6 +513,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": True})
 
     def _handle_parent_dashboard(self) -> None:
+        """Return overview stats, settings, and local Wi-Fi URLs for the Parent Dashboard."""
         if not self._require_parent():
             return
         stats = self.app.db.get_stats()
@@ -500,6 +529,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         )
 
     def _handle_parent_list_rules(self, qs: Dict[str, List[str]]) -> None:
+        """Return all filter rules (optionally filtered by `?type=`)."""
         if not self._require_parent():
             return
         rtype = (qs.get("type") or [None])[0]
@@ -507,6 +537,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         self._send_json({"rules": rules})
 
     def _handle_parent_add_rule(self) -> None:
+        """Create a new custom block/allow rule."""
         if not self._require_parent():
             return
         body = self._read_json_body()
@@ -520,6 +551,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         self._send_json({"rule": rule}, status=201)
 
     def _handle_parent_toggle_rule(self, rule_id: int) -> None:
+        """Enable or disable a rule by ID."""
         if not self._require_parent():
             return
         body = self._read_json_body()
@@ -531,6 +563,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": True, "id": rule_id, "enabled": enabled})
 
     def _handle_parent_delete_rule(self, rule_id: int) -> None:
+        """Delete a rule by ID."""
         if not self._require_parent():
             return
         ok = self.app.db.delete_rule(rule_id)
@@ -540,17 +573,20 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": True})
 
     def _handle_parent_reset_rules(self) -> None:
+        """Restore built-in nursery rhyme channel and keyword presets."""
         if not self._require_parent():
             return
         self.app.db.reset_builtin_rules()
         self._send_json({"ok": True})
 
     def _handle_parent_get_settings(self) -> None:
+        """Return current non-secret application settings."""
         if not self._require_parent():
             return
         self._send_json({"settings": self.app.db.get_settings(include_secrets=False)})
 
     def _handle_parent_update_settings(self) -> None:
+        """Update parent settings (strictness, Quiet Hours, categories, optional API key)."""
         if not self._require_parent():
             return
         body = self._read_json_body()
@@ -558,6 +594,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         self._send_json({"settings": updated})
 
     def _handle_parent_logs(self, qs: Dict[str, List[str]]) -> None:
+        """Return recent home-network activity logs."""
         if not self._require_parent():
             return
         try:
@@ -569,12 +606,14 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         self._send_json({"logs": logs})
 
     def _handle_parent_clear_logs(self) -> None:
+        """Clear all recorded activity logs."""
         if not self._require_parent():
             return
         self.app.db.clear_logs()
         self._send_json({"ok": True})
 
     def _handle_parent_quick_block(self) -> None:
+        """Convenience endpoint for one-tap Block Channel / Allow Video buttons in Activity Log."""
         if not self._require_parent():
             return
         body = self._read_json_body()
@@ -588,6 +627,11 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": True, "rule": rule}, status=201)
 
     def _handle_parent_test_filter(self, qs: Dict[str, List[str]]) -> None:
+        """
+        Live Filter Tester endpoint.
+        Accepts either a real YouTube URL/video ID (fetches metadata from YouTube)
+        or a hypothetical title & channel name to preview filter decisions.
+        """
         if not self._require_parent():
             return
         title = (qs.get("title") or [""])[0].strip()
@@ -647,7 +691,9 @@ def create_server(
     static_dir: str = "static",
     youtube_client: Optional[YouTubeClient] = None,
 ) -> ThreadingHTTPServer:
+    """Create and configure a multi-threaded HTTP server bound to `(host, port)`."""
     server = ThreadingHTTPServer((host, port), RhymeGuardHandler)
+    # Mark worker threads as daemon threads so Ctrl+C exits promptly.
     server.daemon_threads = True
     actual_port = server.server_address[1]
     server.app = RhymeGuardApp(  # type: ignore[attr-defined]

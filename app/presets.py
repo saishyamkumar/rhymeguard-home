@@ -1,7 +1,14 @@
 """
-Default nursery rhyme channels, keywords, and safe categories for RhymeGuard.
+Default nursery rhyme channels, keywords, and safe home-screen categories
+seeded into SQLite on first startup.
+
+Parents can toggle, remove, or add to these rules anytime from the Parent
+Dashboard without modifying this file.
 """
 
+# Popular nursery rhyme, toddler song, and kids-song YouTube channels.
+# The filter engine normalizes these (lowercased, punctuation/spaces stripped),
+# so entries like "Cocomelon" also match "CoCo Melon" or "CoComelon Official".
 DEFAULT_BLOCKED_CHANNELS = [
     "Cocomelon",
     "CoComelon - Nursery Rhymes",
@@ -62,6 +69,8 @@ DEFAULT_BLOCKED_CHANNELS = [
     "Johny Johny",
 ]
 
+# Keywords and classic nursery rhyme phrases matched using word boundaries
+# against search queries, video titles, tags, and descriptions.
 DEFAULT_BLOCKED_KEYWORDS = [
     "nursery rhyme",
     "nursery rhymes",
@@ -120,6 +129,7 @@ DEFAULT_BLOCKED_KEYWORDS = [
     "childrens songs",
     "preschool songs",
     "kindergarten songs",
+    "sing along for kids",
     "rhymes for kids",
     "rhymes for babies",
     "rhymes for children",
@@ -163,6 +173,9 @@ DEFAULT_BLOCKED_KEYWORDS = [
     "animal sounds song",
 ]
 
+# Default safe topic buttons displayed along the top of the home screen.
+# Each entry maps a button label to a YouTube search query whose results
+# are still passed through the nursery rhyme filter before display.
 DEFAULT_HOME_CATEGORIES = [
     {"id": "science", "label": "Science & Space", "query": "science experiments space documentary"},
     {"id": "nature", "label": "Nature & Animals", "query": "wildlife nature documentary animals 4k"},

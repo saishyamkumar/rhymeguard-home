@@ -1,3 +1,12 @@
+/**
+ * RhymeGuard Home — PWA Service Worker
+ *
+ * Uses a network-first strategy for static app-shell assets so updates are
+ * picked up immediately while still keeping the UI installable as a standalone
+ * home-screen app. All `/api/` calls intentionally bypass the cache so filter
+ * rule changes and Quiet Hours take effect instantaneously.
+ */
+
 const CACHE_NAME = "rhymeguard-shell-v1";
 const SHELL_ASSETS = [
   "/",
@@ -7,6 +16,7 @@ const SHELL_ASSETS = [
   "/icons/icon.svg"
 ];
 
+// Pre-cache the core UI shell on install and activate immediately.
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS))
@@ -14,6 +24,7 @@ self.addEventListener("install", (event) => {
   self.skipWaiting();
 });
 
+// Clean up outdated cache buckets from older app versions.
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
@@ -25,9 +36,9 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+// Network-first fetch handler for static assets; never cache `/api/` endpoints.
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  // Always hit network for API calls so filter changes apply immediately
   if (url.pathname.startsWith("/api/")) {
     return;
   }

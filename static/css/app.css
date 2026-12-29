@@ -1,4 +1,11 @@
+/* ==========================================================================
+   RhymeGuard Home — Mobile-First Stylesheet
+   Design tokens, safe-area insets for notched iOS/Android screens, responsive
+   video grids, inline player layout, PIN keypad, and Parent Dashboard UI.
+   ========================================================================== */
+
 :root {
+  /* Dark-slate color palette tuned for low-glare tablet & mobile viewing */
   --bg: #0b1120;
   --surface: #131c31;
   --surface-2: #1b2742;
@@ -12,6 +19,7 @@
   --warning: #f59e0b;
   --radius: 14px;
   --radius-sm: 10px;
+  /* Respect iOS Dynamic Island / home-indicator safe areas in standalone PWA mode */
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }

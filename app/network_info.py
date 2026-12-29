@@ -1,6 +1,8 @@
 """
-Local network URL discovery so phones & tablets on the home Wi-Fi
-can connect easily via IP or mDNS hostname.
+Local network URL discovery helper.
+
+Determines the host machine's Wi-Fi/LAN IP address and `.local` mDNS name
+so phones and tablets on the same home network can open the app easily.
 """
 
 import socket
@@ -8,7 +10,11 @@ from typing import Dict, List
 
 
 def get_primary_lan_ip() -> str:
-    """Detect the primary LAN IP without sending packets over the network."""
+    """
+    Detect the primary outbound LAN IP address without transmitting any packets.
+    Connecting a UDP socket only queries the OS routing table to choose the
+    appropriate local network interface.
+    """
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.settimeout(0.5)
@@ -22,6 +28,7 @@ def get_primary_lan_ip() -> str:
     except OSError:
         pass
 
+    # Fallback: resolve the local machine's hostname.
     try:
         hostname = socket.gethostname()
         ip = socket.gethostbyname(hostname)
@@ -34,6 +41,7 @@ def get_primary_lan_ip() -> str:
 
 
 def get_network_urls(port: int) -> Dict[str, object]:
+    """Build the ordered list of reachable URLs (LAN IP, mDNS `.local`, localhost)."""
     ip = get_primary_lan_ip()
     hostname = socket.gethostname()
     mdns = hostname if hostname.endswith(".local") else f"{hostname}.local"

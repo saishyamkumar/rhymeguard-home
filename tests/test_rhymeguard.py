@@ -1,5 +1,14 @@
 """
 Unit and end-to-end integration tests for RhymeGuard Home.
+
+Covers:
+  1. FilterEngineTests: channel normalization, keywords, smart heuristics,
+     allowlist overrides, strictness modes, video ID parsing, and Quiet Hours.
+  2. ServerIntegrationTests: full HTTP routing, static PWA asset delivery,
+     cookie-based Parent PIN auth, live rule updates, and filtered API responses
+     exercised in-memory without opening TCP ports.
+  3. YouTubeParserTests: recursive Innertube JSON extraction for both classic
+     `videoRenderer` items and newer `lockupViewModel` nodes.
 """
 
 import datetime
@@ -17,7 +26,7 @@ from app.youtube_client import _walk_collect_videos
 
 
 class MockYouTubeClient:
-    """Deterministic YouTube client for offline end-to-end API testing."""
+    """Deterministic offline stand-in for `YouTubeClient` with mixed safe/blocked items."""
 
     def __init__(self):
         self.catalog = {
@@ -72,7 +81,7 @@ class MockYouTubeClient:
         }
 
     def search(self, query, limit=30, api_key=""):
-        # Mix safe and nursery rhyme items so we verify server-side filtering
+        """Return a mix of safe documentaries and nursery rhymes to test server filtering."""
         return [
             self.catalog["SafeAni0002"],
             self.catalog["RhymeBad001"],
@@ -81,6 +90,7 @@ class MockYouTubeClient:
         ]
 
     def get_video_details(self, video_id, api_key=""):
+        """Return video metadata alongside one blocked and one safe related video."""
         video = self.catalog.get(
             video_id,
             {
@@ -101,6 +111,8 @@ class MockYouTubeClient:
 
 
 class FilterEngineTests(unittest.TestCase):
+    """Unit tests for `NurseryRhymeFilter`, video ID extraction, and Quiet Hours."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Database(os.path.join(self.tmp.name, "test.db"))
@@ -112,6 +124,7 @@ class FilterEngineTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_blocks_known_nursery_rhyme_channels_and_variants(self):
+        # Verify compact normalization catches spacing variants like "CoCo Melon".
         d1 = self.flt.check_video(
             {"title": "Bedtime Fun", "channel": "CoCo Melon Official"}
         )
@@ -124,18 +137,21 @@ class FilterEngineTests(unittest.TestCase):
         self.assertTrue(d2.blocked)
 
     def test_blocks_nursery_rhyme_keywords_and_heuristics(self):
+        # Exact keyword match on an unknown uploader.
         d1 = self.flt.check_video(
             {"title": "Wheels on the Bus Go Round and Round", "channel": "Unknown Uploader"}
         )
         self.assertTrue(d1.blocked)
         self.assertEqual(d1.category, "keyword")
 
+        # Heuristic match for generic "Songs for Toddlers" titles.
         d2 = self.flt.check_video(
             {"title": "Fun Songs for Toddlers at the Park", "channel": "Brand New Channel"}
         )
         self.assertTrue(d2.blocked)
         self.assertEqual(d2.category, "heuristic")
 
+        # Heuristic match for counting-rhyme title structures.
         d3 = self.flt.check_video(
             {"title": "7 Little Bunnies Jumping", "channel": "Indie Channel"}
         )
@@ -154,6 +170,7 @@ class FilterEngineTests(unittest.TestCase):
             self.assertFalse(decision.blocked, f"Unexpectedly blocked: {sample} ({decision.reason})")
 
     def test_allowlist_overrides_block_rules(self):
+        # Parent-approved video IDs must bypass keyword blocks like "Twinkle Twinkle".
         self.db.add_rule("allow_video", "https://youtu.be/AbCdEfGhIjK")
         flt = NurseryRhymeFilter(self.db.list_rules(), self.db.get_settings())
         decision = flt.check_video(
@@ -173,6 +190,7 @@ class FilterEngineTests(unittest.TestCase):
         self.assertFalse(self.flt.check_search_query("volcano science experiment").blocked)
 
     def test_strict_mode_extra_heuristics(self):
+        # Baby sensory videos should be blocked in strict mode, allowed in relaxed mode.
         strict_settings = dict(self.settings, strictness="strict")
         strict_flt = NurseryRhymeFilter(self.rules, strict_settings)
         relaxed_settings = dict(self.settings, strictness="relaxed")
@@ -196,6 +214,7 @@ class FilterEngineTests(unittest.TestCase):
         self.assertIsNone(extract_video_id("not-a-valid-id"))
 
     def test_quiet_hours_overnight(self):
+        # Verify overnight windows (20:00 -> 07:00) span midnight properly.
         cfg = {
             "quiet_hours_enabled": True,
             "quiet_hours_start": "20:00",
@@ -207,6 +226,8 @@ class FilterEngineTests(unittest.TestCase):
 
 
 class _FakeSocket:
+    """In-memory socket adapter that feeds raw HTTP bytes directly into `RhymeGuardHandler`."""
+
     def __init__(self, raw_request: bytes):
         self._rfile = io.BytesIO(raw_request)
         self._wfile = io.BytesIO()
@@ -222,6 +243,8 @@ class _FakeSocket:
 
 
 class ServerIntegrationTests(unittest.TestCase):
+    """End-to-end HTTP handler tests exercising cookies, routing, filtering, and persistence."""
+
     def setUp(self):
         os.environ["RG_QUIET_LOGS"] = "1"
         self.tmp = tempfile.TemporaryDirectory()
@@ -241,6 +264,7 @@ class ServerIntegrationTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def _req(self, path, method="GET", body=None):
+        """Send an in-memory HTTP/1.1 request and preserve session cookies across calls."""
         body_bytes = json.dumps(body).encode("utf-8") if body is not None else b""
         lines = [f"{method} {path} HTTP/1.1", "Host: localhost:8080"]
         if body_bytes:
@@ -294,13 +318,13 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertIn("rhymeguard-shell", sw)
 
     def test_search_and_video_filtering_end_to_end(self):
-        # Blocked query
+        # Nursery rhyme search query is blocked upfront.
         status, data = self._req("/api/search?q=cocomelon")
         self.assertEqual(status, 200)
         self.assertTrue(data["query_blocked"])
         self.assertEqual(data["videos"], [])
 
-        # Mixed results: only safe videos survive
+        # General search returns only safe videos and reports filtered count.
         status, data = self._req("/api/search?q=animals")
         self.assertEqual(status, 200)
         self.assertFalse(data["query_blocked"])
@@ -308,12 +332,12 @@ class ServerIntegrationTests(unittest.TestCase):
         returned_ids = [v["id"] for v in data["videos"]]
         self.assertEqual(returned_ids, ["SafeAni0002", "SafeSci0001"])
 
-        # Direct playback of blocked video -> 403
+        # Direct playback of a nursery rhyme video ID returns HTTP 403.
         status, data = self._req("/api/video/RhymeBad001")
         self.assertEqual(status, 403)
         self.assertTrue(data["blocked"])
 
-        # Direct playback of safe video -> 200 + related videos also filtered!
+        # Playback of a safe video returns embed URL and filters "Up Next" related videos.
         status, data = self._req("/api/video/SafeSci0001")
         self.assertEqual(status, 200)
         self.assertFalse(data["blocked"])
@@ -322,33 +346,31 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in data["related"]], ["SafeAni0002"])
 
     def test_parent_auth_rules_and_settings_flow(self):
-        # Unauthenticated rejected
+        # Dashboard rejects unauthenticated requests and wrong PINs.
         status, _ = self._req("/api/parent/dashboard")
         self.assertEqual(status, 401)
 
-        # Wrong PIN rejected
         status, _ = self._req("/api/parent/login", method="POST", body={"pin": "9999"})
         self.assertEqual(status, 401)
 
-        # Default PIN accepted
+        # Default PIN unlocks dashboard and sets HttpOnly session cookie.
         status, data = self._req("/api/parent/login", method="POST", body={"pin": "1234"})
         self.assertEqual(status, 200)
         self.assertTrue(data["ok"])
 
-        # Dashboard loads with stats and LAN URLs
         status, dash = self._req("/api/parent/dashboard")
         self.assertEqual(status, 200)
         self.assertGreater(dash["stats"]["active_rules"], 100)
         self.assertIn("primary_url", dash["network"])
 
-        # Live filter tester
+        # Live Filter Tester previews block decisions without playing a video.
         status, test_res = self._req(
             "/api/parent/test-filter?title=Wheels+on+the+Bus&channel=Kids"
         )
         self.assertEqual(status, 200)
         self.assertTrue(test_res["blocked"])
 
-        # Add custom block rule -> immediately blocks previously safe channel
+        # Adding a custom block rule immediately blocks that channel on subsequent requests.
         status, added = self._req(
             "/api/parent/rules",
             method="POST",
@@ -361,7 +383,7 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertTrue(vid_res["blocked"])
 
-        # Toggle rule off -> immediately allowed again
+        # Disabling the rule immediately restores access.
         status, _ = self._req(
             f"/api/parent/rules/{rule_id}", method="PATCH", body={"enabled": False}
         )
@@ -370,7 +392,7 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(vid_res["blocked"])
 
-        # Change PIN and re-verify
+        # Changing PIN invalidates the old PIN and accepts the new PIN.
         status, _ = self._req(
             "/api/parent/change-pin",
             method="POST",
@@ -386,6 +408,8 @@ class ServerIntegrationTests(unittest.TestCase):
 
 
 class YouTubeParserTests(unittest.TestCase):
+    """Tests for Innertube JSON extraction across old and new YouTube node formats."""
+
     def test_walk_collect_videos_handles_renderers_and_lockups(self):
         sample_payload = {
             "contents": [

@@ -1,6 +1,14 @@
 """
-Zero-API-key YouTube metadata & search client using YouTube Innertube,
-with optional YouTube Data API v3 support and in-memory TTL caching.
+Zero-API-key YouTube metadata & search client.
+
+Uses YouTube's public Innertube JSON endpoints (`/youtubei/v1/search`,
+`/youtubei/v1/player`, and `/youtubei/v1/next`) so the app works immediately
+without requiring a Google Cloud API key. If a parent optionally provides a
+YouTube Data API v3 key in Settings, the client tries Data API v3 first and
+gracefully falls back to Innertube on errors or quota exhaustion.
+
+Responses are cached briefly in memory (filtering always runs live after cache
+lookup so rule changes take effect immediately).
 """
 
 import json
@@ -13,12 +21,14 @@ import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
 
+# Browser-like User-Agent used when calling public YouTube web endpoints.
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/131.0.0.0 Safari/537.36"
 )
 
+# Minimal client context required by YouTube Innertube WEB endpoints.
 INNERTUBE_CONTEXT = {
     "client": {
         "hl": "en",
@@ -30,6 +40,7 @@ INNERTUBE_CONTEXT = {
 
 
 def _text_from_runs(obj: Any) -> str:
+    """Flatten YouTube's polymorphic text objects (`simpleText`, `content`, or `runs`)."""
     if not obj:
         return ""
     if isinstance(obj, str):
@@ -45,6 +56,7 @@ def _text_from_runs(obj: Any) -> str:
 
 
 def _format_duration_seconds(seconds_raw: Any) -> str:
+    """Convert raw duration seconds (e.g. '215') into '3:35' or '1:02:10'."""
     try:
         total = int(seconds_raw)
     except (TypeError, ValueError):
@@ -59,6 +71,7 @@ def _format_duration_seconds(seconds_raw: Any) -> str:
 
 
 def _format_view_count(raw: Any) -> str:
+    """Format numeric view counts into compact human strings (e.g. '1.2M views')."""
     try:
         num = int(str(raw).replace(",", ""))
     except (TypeError, ValueError):
@@ -73,10 +86,10 @@ def _format_view_count(raw: Any) -> str:
 
 
 def _pick_thumbnail(video_id: str, thumb_obj: Any = None) -> str:
+    """Pick the highest-resolution thumbnail URL from YouTube metadata, with a safe fallback."""
     if isinstance(thumb_obj, dict):
         thumbs = thumb_obj.get("thumbnails")
         if isinstance(thumbs, list) and thumbs:
-            # Prefer a medium-high quality thumbnail
             for t in reversed(thumbs):
                 url = t.get("url", "")
                 if url.startswith("//"):
@@ -87,6 +100,7 @@ def _pick_thumbnail(video_id: str, thumb_obj: Any = None) -> str:
 
 
 def _extract_video_renderer(vr: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Parse classic `videoRenderer` / `compactVideoRenderer` / `gridVideoRenderer` nodes."""
     vid = vr.get("videoId")
     if not vid or not isinstance(vid, str) or len(vid) != 11:
         return None
@@ -94,6 +108,7 @@ def _extract_video_renderer(vr: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not title:
         return None
 
+    # Channel name can live under ownerText, longBylineText, or shortBylineText.
     channel = (
         _text_from_runs(vr.get("ownerText"))
         or _text_from_runs(vr.get("longBylineText"))
@@ -114,6 +129,7 @@ def _extract_video_renderer(vr: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if channel_id:
             break
 
+    # Gather any search snippet text so the filter can inspect descriptions too.
     desc_snippets = []
     if vr.get("detailedMetadataSnippets"):
         for snip in vr["detailedMetadataSnippets"]:
@@ -141,9 +157,11 @@ def _extract_video_renderer(vr: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 def _extract_lockup_model(lm: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Parse YouTube's newer `lockupViewModel` nodes used in `/next` related feeds."""
     vid = lm.get("contentId")
     if not vid or not isinstance(vid, str) or len(vid) != 11:
         return None
+    # Skip playlists/mixes; only keep individual video items.
     if lm.get("contentType") and "VIDEO" not in str(lm.get("contentType")):
         return None
 
@@ -187,6 +205,11 @@ def _extract_lockup_model(lm: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 def _walk_collect_videos(node: Any, out: List[Dict[str, Any]], seen: set, limit: int = 40) -> None:
+    """
+    Recursively traverse an Innertube JSON tree to collect unique video items.
+    Walking recursively is more resilient to YouTube UI wrapper changes than
+    hardcoding deep nested JSON paths.
+    """
     if len(out) >= limit:
         return
     if isinstance(node, dict):
@@ -219,10 +242,12 @@ def _walk_collect_videos(node: Any, out: List[Dict[str, Any]], seen: set, limit:
 
 
 class YouTubeClientError(Exception):
-    pass
+    """Raised when YouTube cannot be reached or returns malformed JSON."""
 
 
 class YouTubeClient:
+    """HTTP client for YouTube search, video details, and related recommendations."""
+
     def __init__(self, timeout: int = 12):
         self.timeout = timeout
         self._cache: Dict[str, Tuple[float, Any]] = {}
@@ -230,6 +255,7 @@ class YouTubeClient:
         self._ssl_ctx = ssl.create_default_context()
 
     def _cache_get(self, key: str) -> Optional[Any]:
+        """Return a cached response if present and not expired."""
         now = time.time()
         with self._cache_lock:
             entry = self._cache.get(key)
@@ -242,9 +268,9 @@ class YouTubeClient:
             return val
 
     def _cache_set(self, key: str, value: Any, ttl: int) -> None:
+        """Store a response in the bounded in-memory TTL cache."""
         with self._cache_lock:
             if len(self._cache) > 250:
-                # Evict oldest entries
                 now = time.time()
                 expired = [k for k, (exp, _) in self._cache.items() if exp < now]
                 for k in expired:
@@ -254,6 +280,7 @@ class YouTubeClient:
             self._cache[key] = (time.time() + ttl, value)
 
     def _http_post_json(self, url: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """POST a JSON payload to a YouTube Innertube endpoint and decode the response."""
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             url,
@@ -275,6 +302,7 @@ class YouTubeClient:
             raise YouTubeClientError(f"Unable to reach YouTube: {exc}") from exc
 
     def _http_get_json(self, url: str) -> Dict[str, Any]:
+        """GET a JSON response from YouTube Data API v3 or oEmbed."""
         req = urllib.request.Request(
             url,
             headers={
@@ -293,6 +321,7 @@ class YouTubeClient:
     def search(
         self, query: str, limit: int = 30, api_key: str = ""
     ) -> List[Dict[str, Any]]:
+        """Search YouTube for videos matching `query` (cached for 3 minutes)."""
         clean_q = query.strip()
         if not clean_q:
             return []
@@ -303,17 +332,19 @@ class YouTubeClient:
             return cached
 
         videos: List[Dict[str, Any]] = []
+        # Optional YouTube Data API v3 path when the parent configured an API key.
         if api_key:
             try:
                 videos = self._search_api_v3(clean_q, limit, api_key)
             except YouTubeClientError:
                 videos = []
 
+        # Default zero-API-key path via YouTube Innertube /search.
         if not videos:
             payload = {
                 "context": INNERTUBE_CONTEXT,
                 "query": clean_q,
-                # Filter to videos only (sp=EgIQAQ%3D%3D)
+                # `EgIQAQ==` restricts YouTube search results to individual videos.
                 "params": "EgIQAQ%3D%3D",
             }
             data = self._http_post_json(
@@ -329,6 +360,7 @@ class YouTubeClient:
     def _search_api_v3(
         self, query: str, limit: int, api_key: str
     ) -> List[Dict[str, Any]]:
+        """Fetch video search results using the official YouTube Data API v3."""
         params = urllib.parse.urlencode(
             {
                 "part": "snippet",
@@ -373,7 +405,10 @@ class YouTubeClient:
     def get_video_details(
         self, video_id: str, api_key: str = ""
     ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
-        """Returns (video_metadata, raw_related_videos)."""
+        """
+        Fetch full metadata (title, channel, description, tags) and raw related
+        videos for `video_id`. Returns `(video_metadata, raw_related_videos)`.
+        """
         cache_key = f"video:{video_id}:{bool(api_key)}"
         cached = self._cache_get(cache_key)
         if cached is not None:
@@ -388,6 +423,7 @@ class YouTubeClient:
             except YouTubeClientError:
                 video = None
 
+        # Primary zero-API-key lookup via Innertube /player (includes full tags & description).
         if video is None:
             player_data = self._http_post_json(
                 "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
@@ -408,7 +444,7 @@ class YouTubeClient:
                     "tags": vd.get("keywords") or [],
                 }
 
-        # Fallback to oEmbed if player details were missing
+        # Secondary fallback to public oEmbed if /player omits videoDetails.
         if video is None:
             oembed_url = (
                 "https://www.youtube.com/oembed?"
@@ -432,7 +468,7 @@ class YouTubeClient:
                 "tags": [],
             }
 
-        # Fetch related videos via Innertube /next
+        # Fetch "Up Next" related videos via Innertube /next so the server can filter them too.
         try:
             next_data = self._http_post_json(
                 "https://www.youtube.com/youtubei/v1/next?prettyPrint=false",
@@ -450,6 +486,7 @@ class YouTubeClient:
     def _video_details_api_v3(
         self, video_id: str, api_key: str
     ) -> Optional[Dict[str, Any]]:
+        """Fetch full video metadata and tags via YouTube Data API v3."""
         params = urllib.parse.urlencode(
             {
                 "part": "snippet,statistics",

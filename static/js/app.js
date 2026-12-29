@@ -1,21 +1,38 @@
+/**
+ * RhymeGuard Home — Frontend Application (Vanilla JS, Zero Dependencies)
+ *
+ * Manages two main surfaces inside the single-page PWA:
+ *   1. Kid-facing YouTube UI: safe category feed, filtered search, inline
+ *      `youtube-nocookie.com` video player, and filtered "Up Next" queue.
+ *   2. PIN-protected Parent Dashboard: live stats, device Wi-Fi setup guide,
+ *      Live Filter Tester, rule manager, activity logs, Quiet Hours, and settings.
+ */
 (() => {
   "use strict";
 
+  // Centralized UI state kept in memory for the current tab session.
   const state = {
-    status: null,
-    activeCategory: null,
-    currentSearch: "",
-    pinBuffer: "",
-    parentAuthed: false,
-    allRules: [],
-    dashSettings: null,
-    categoriesDraft: [],
+    status: null,           // Last payload from GET /api/status
+    activeCategory: null,   // Selected safe home-screen category ID
+    currentSearch: "",      // Active search query (empty when viewing a category feed)
+    pinBuffer: "",          // Digits typed into the Parent PIN keypad modal
+    parentAuthed: false,    // Whether the browser currently holds a valid parent session cookie
+    allRules: [],           // Cached list of filter rules for client-side search/filtering
+    dashSettings: null,     // Last payload from GET /api/parent/settings
+    categoriesDraft: [],    // Editable copy of home-screen topic categories
   };
 
+  // Shorthand helper for DOM ID lookups.
   const $ = (id) => document.getElementById(id);
 
-  // ---- Helpers ----
+  // =========================================================================
+  // Shared Utilities
+  // =========================================================================
 
+  /**
+   * Escape untrusted strings (video titles, channel names, queries, rule values)
+   * before interpolating into innerHTML templates to prevent XSS.
+   */
   function escapeHtml(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
@@ -26,6 +43,8 @@
   }
 
   let toastTimer = null;
+
+  /** Briefly display a bottom floating notification pill. */
   function showToast(msg) {
     const el = $("toast");
     el.textContent = msg;
@@ -34,6 +53,10 @@
     toastTimer = setTimeout(() => el.classList.add("hidden"), 2800);
   }
 
+  /**
+   * Wrapper around `fetch` that sends same-origin cookies (for Parent auth),
+   * sets JSON headers, and always returns `{ ok, status, data }`.
+   */
   async function api(url, options = {}) {
     const resp = await fetch(url, {
       credentials: "same-origin",
@@ -49,6 +72,7 @@
     return { ok: resp.ok, status: resp.status, data };
   }
 
+  /** Convert a Unix timestamp (seconds) into a relative string like "5m ago". */
   function formatTimeAgo(ts) {
     if (!ts) return "";
     const diff = Math.max(0, Math.floor(Date.now() / 1000) - ts);
@@ -58,16 +82,22 @@
     return new Date(ts * 1000).toLocaleDateString();
   }
 
-  // ---- PWA Service Worker ----
+  // =========================================================================
+  // PWA Service Worker Registration
+  // =========================================================================
 
+  // Register `/sw.js` so iOS/Android "Add to Home Screen" launches the app shell cleanly.
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     });
   }
 
-  // ---- Status & Categories ----
+  // =========================================================================
+  // App Status & Safe Category Chips
+  // =========================================================================
 
+  /** Fetch public app status (app name, filter/quiet-hours state, home categories). */
   async function loadStatus() {
     const { ok, data } = await api("/api/status");
     if (!ok) return;
@@ -78,6 +108,7 @@
     $("appTitle").textContent = appName;
     document.title = appName;
 
+    // Show a subtle warning banner if filtering is paused or Quiet Hours are active.
     const banner = $("statusBanner");
     if (!data.filter_enabled) {
       banner.textContent = "Notice: Nursery rhyme filter is currently paused by a parent.";
@@ -92,6 +123,7 @@
     renderCategories(data.home_categories || []);
   }
 
+  /** Render horizontally scrollable safe topic buttons below the search bar. */
   function renderCategories(categories) {
     const bar = $("categoryBar");
     bar.innerHTML = "";
@@ -101,7 +133,10 @@
       btn.className = "chip";
       btn.textContent = cat.label;
       btn.dataset.catId = cat.id;
-      if ((state.activeCategory && state.activeCategory === cat.id) || (!state.activeCategory && idx === 0 && !state.currentSearch)) {
+      if (
+        (state.activeCategory && state.activeCategory === cat.id) ||
+        (!state.activeCategory && idx === 0 && !state.currentSearch)
+      ) {
         btn.classList.add("active");
       }
       btn.addEventListener("click", () => {
@@ -114,14 +149,18 @@
     });
   }
 
+  /** Update active pill styling to match the currently selected category. */
   function highlightActiveCategory(catId) {
     document.querySelectorAll("#categoryBar .chip").forEach((chip) => {
       chip.classList.toggle("active", chip.dataset.catId === catId);
     });
   }
 
-  // ---- Skeletons & State Cards ----
+  // =========================================================================
+  // Loading Skeletons & Blocked/Empty State Cards
+  // =========================================================================
 
+  /** Toggle animated placeholder cards while waiting for YouTube search results. */
   function showLoading(show) {
     const loader = $("loadingGrid");
     if (!show) {
@@ -144,6 +183,7 @@
     $("emptyState").classList.add("hidden");
   }
 
+  /** Display a centered friendly notice card (blocked query, Quiet Hours, or offline error). */
   function showStateCard(icon, title, message, showHomeBtn = true) {
     const el = $("emptyState");
     el.innerHTML = `
@@ -166,8 +206,11 @@
     }
   }
 
-  // ---- Feed & Search ----
+  // =========================================================================
+  // Filtered Feed & Search Rendering
+  // =========================================================================
 
+  /** Render the grid of filtered video cards along with the hidden-count shield badge. */
   function renderVideos(videos, heading, filteredCount) {
     const grid = $("videoGrid");
     grid.innerHTML = "";
@@ -219,6 +262,7 @@
     });
   }
 
+  /** Load a safe home category feed from `/api/feed`. */
   async function loadFeed(categoryId = "") {
     closeWatchView();
     state.activeCategory = categoryId || state.status?.home_categories?.[0]?.id || "";
@@ -244,6 +288,7 @@
     renderVideos(data.videos || [], label, data.filtered_count || 0);
   }
 
+  /** Submit a search query to `/api/search` and display safe results or a block card. */
   async function runSearch(query) {
     const trimmed = query.trim();
     if (!trimmed) {
@@ -282,8 +327,15 @@
     renderVideos(data.videos || [], `Results for "${trimmed}"`, data.filtered_count || 0);
   }
 
-  // ---- Watch View ----
+  // =========================================================================
+  // Inline Watch View (Gated Video Player + Filtered "Up Next")
+  // =========================================================================
 
+  /**
+   * Request playback approval from `/api/video/<id>`.
+   * The backend re-checks full video tags & descriptions and returns either
+   * HTTP 403 (blocked) or an embed URL plus filtered "Up Next" videos.
+   */
   async function openVideo(videoId) {
     $("feedSection").classList.add("hidden");
     $("watchSection").classList.remove("hidden");
@@ -330,6 +382,7 @@
       pill.classList.add("hidden");
     }
 
+    // Render safe "Up Next" sidebar / mobile list.
     const relList = $("relatedList");
     relList.innerHTML = "";
     (data.related || []).forEach((item) => {
@@ -352,14 +405,18 @@
     });
   }
 
+  /** Stop video playback by resetting the iframe and return to the video grid. */
   function closeWatchView() {
     $("ytPlayer").src = "about:blank";
     $("watchSection").classList.add("hidden");
     $("feedSection").classList.remove("hidden");
   }
 
-  // ---- Parent PIN Modal ----
+  // =========================================================================
+  // Parent PIN Keypad Modal
+  // =========================================================================
 
+  /** Render visual PIN entry dots corresponding to `state.pinBuffer.length`. */
   function renderPinDots() {
     const container = $("pinDots");
     container.innerHTML = "";
@@ -371,6 +428,7 @@
     }
   }
 
+  /** Open the PIN keypad modal (or jump straight to the dashboard if already authenticated). */
   function openPinModal() {
     if (state.parentAuthed) {
       openDashboard();
@@ -390,6 +448,7 @@
     state.pinBuffer = "";
   }
 
+  /** Authenticate with POST /api/parent/login and open the Parent Dashboard on success. */
   async function submitPin() {
     if (state.pinBuffer.length < 4) {
       $("pinError").textContent = "Enter at least 4 digits.";
@@ -412,7 +471,9 @@
     openDashboard();
   }
 
-  // ---- Parent Dashboard ----
+  // =========================================================================
+  // Parent Dashboard Overlay (Overview, Rules, Activity Log, Settings)
+  // =========================================================================
 
   async function openDashboard() {
     $("parentDashboard").classList.remove("hidden");
@@ -420,6 +481,7 @@
     await loadDashboardOverview();
   }
 
+  /** Close the dashboard and refresh the kid-facing feed so rule changes apply right away. */
   function closeDashboard() {
     $("parentDashboard").classList.add("hidden");
     document.body.style.overflow = "";
@@ -432,6 +494,7 @@
     });
   }
 
+  /** Switch between dashboard tabs and fetch fresh data for the active tab. */
   function switchDashTab(tabName) {
     document.querySelectorAll(".tab-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.tab === tabName);
@@ -445,6 +508,7 @@
     if (tabName === "settings") loadSettingsTab();
   }
 
+  /** Load Overview stats, quick filter toggles, and home Wi-Fi connection URLs. */
   async function loadDashboardOverview() {
     const { ok, status, data } = await api("/api/parent/dashboard");
     if (status === 401) {
@@ -478,6 +542,7 @@
       btn.classList.toggle("active", btn.dataset.level === data.settings.strictness);
     });
 
+    // Show LAN IP and `.local` addresses for connecting phones & tablets.
     const net = data.network || {};
     $("lanPrimaryUrl").textContent = net.primary_url || window.location.origin;
     const pillsWrap = $("allLanUrls");
@@ -504,7 +569,7 @@
     }
   }
 
-  // ---- Rules Tab ----
+  // ---- Filter Rules Tab ----
 
   async function loadRules() {
     const { ok, data } = await api("/api/parent/rules");
@@ -513,6 +578,7 @@
     renderRulesList();
   }
 
+  /** Filter and render rules in memory based on the type dropdown and search box. */
   function renderRulesList() {
     const typeFilter = $("ruleFilterType").value;
     const searchQ = $("ruleSearchInput").value.trim().toLowerCase();
@@ -554,6 +620,7 @@
         </div>
       `;
 
+      // Toggle rule enabled/disabled via PATCH /api/parent/rules/<id>.
       const toggle = row.querySelector("input[type='checkbox']");
       toggle.addEventListener("change", async () => {
         const res = await api(`/api/parent/rules/${rule.id}`, {
@@ -566,6 +633,7 @@
         }
       });
 
+      // Permanently remove a rule via DELETE /api/parent/rules/<id>.
       const delBtn = row.querySelector("button");
       delBtn.addEventListener("click", async () => {
         const res = await api(`/api/parent/rules/${rule.id}`, { method: "DELETE" });
@@ -580,8 +648,9 @@
     });
   }
 
-  // ---- Logs Tab ----
+  // ---- Activity Log Tab ----
 
+  /** Fetch and render recent blocked attempts and watched videos with quick actions. */
   async function loadLogs() {
     const action = $("logActionFilter").value;
     const qs = action ? `?limit=120&action=${encodeURIComponent(action)}` : "?limit=120";
@@ -628,6 +697,7 @@
         <div class="rule-actions"></div>
       `;
 
+      // Provide one-tap moderation buttons directly inside the log list.
       const actionsDiv = row.querySelector(".rule-actions");
       if (!isBlocked && entry.channel) {
         const blockBtn = document.createElement("button");
@@ -663,6 +733,7 @@
 
   // ---- Settings Tab ----
 
+  /** Populate settings inputs and the home-category list editor. */
   async function loadSettingsTab() {
     const { ok, data } = await api("/api/parent/settings");
     if (!ok) return;
@@ -720,9 +791,13 @@
     }
   }
 
-  // ---- Wire Up Event Listeners ----
+  // =========================================================================
+  // Event Binding & Bootstrap
+  // =========================================================================
 
+  /** Attach all DOM event listeners once during app initialization. */
   function bindEvents() {
+    // Brand logo resets to the first safe home category.
     $("brandBtn").addEventListener("click", () => {
       state.currentSearch = "";
       $("searchInput").value = "";
@@ -749,7 +824,7 @@
 
     $("backToFeedBtn").addEventListener("click", () => closeWatchView());
 
-    // Parent modal
+    // Parent PIN modal triggers and touch keypad handling.
     $("parentBtn").addEventListener("click", openPinModal);
     $("closePinModal").addEventListener("click", closePinModal);
     $("pinModal").addEventListener("click", (e) => {
@@ -772,7 +847,7 @@
 
     $("pinSubmitBtn").addEventListener("click", submitPin);
 
-    // Keyboard support for PIN modal
+    // Allow typing the PIN on physical keyboards (desktop / iPad keyboard).
     window.addEventListener("keydown", (e) => {
       if ($("pinModal").classList.contains("hidden")) return;
       if (/^\d$/.test(e.key) && state.pinBuffer.length < 8) {
@@ -788,7 +863,7 @@
       }
     });
 
-    // Dashboard controls
+    // Parent Dashboard navigation & quick toggles.
     $("exitDashboardBtn").addEventListener("click", closeDashboard);
     $("logoutParentBtn").addEventListener("click", async () => {
       await api("/api/parent/logout", { method: "POST" });
@@ -835,7 +910,7 @@
       }
     });
 
-    // Live filter tester
+    // Live Filter Tester form.
     $("testFilterForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const params = new URLSearchParams();
@@ -863,7 +938,7 @@
       `;
     });
 
-    // Add rule
+    // Custom rule creation & filtering.
     $("addRuleForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const rule_type = $("newRuleType").value;
@@ -894,7 +969,7 @@
       }
     });
 
-    // Logs
+    // Activity Log controls.
     $("logActionFilter").addEventListener("change", loadLogs);
     $("refreshLogsBtn").addEventListener("click", loadLogs);
     $("clearLogsBtn").addEventListener("click", async () => {
@@ -906,7 +981,7 @@
       }
     });
 
-    // Settings
+    // Settings, categories, and PIN change forms.
     $("settingsForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const payload = {
@@ -960,8 +1035,7 @@
     });
   }
 
-  // ---- Init ----
-
+  /** Entry point: wire listeners, load server status, and populate the first safe feed. */
   async function init() {
     bindEvents();
     await loadStatus();

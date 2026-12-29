@@ -1,6 +1,14 @@
 """
 SQLite persistence layer for RhymeGuard Home.
-Stores settings, filter rules, sessions, and activity logs.
+
+Stores four logical tables inside a single local SQLite file:
+  - settings:     Key/value app configuration and hashed Parent PIN.
+  - rules:        Built-in and parent-created block/allow filter rules.
+  - activity_log: Bounded audit trail of blocked attempts and watched videos.
+  - sessions:     Server-side session tokens backing the Parent Dashboard cookie.
+
+All public methods are guarded by a re-entrant lock (`threading.RLock`) so the
+multi-threaded HTTP server can safely share one Database instance.
 """
 
 import hashlib
@@ -21,6 +29,7 @@ from app.presets import (
 
 
 def _hash_pin(pin: str, salt: Optional[str] = None) -> str:
+    """Hash a numeric parent PIN with PBKDF2-HMAC-SHA256 and a random salt."""
     if salt is None:
         salt = secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac(
@@ -30,6 +39,7 @@ def _hash_pin(pin: str, salt: Optional[str] = None) -> str:
 
 
 def _verify_pin(pin: str, stored_hash: str) -> bool:
+    """Verify a candidate PIN against a stored `salt$digest` string in constant time."""
     try:
         salt, expected = stored_hash.split("$", 1)
     except ValueError:
@@ -37,12 +47,16 @@ def _verify_pin(pin: str, stored_hash: str) -> bool:
     actual = hashlib.pbkdf2_hmac(
         "sha256", pin.encode("utf-8"), salt.encode("utf-8"), 120_000
     ).hex()
+    # Use constant-time comparison to avoid timing side-channels.
     return hmac.compare_digest(actual, expected)
 
 
 class Database:
+    """Thread-safe SQLite data access wrapper for RhymeGuard Home."""
+
     def __init__(self, db_path: str):
         self.db_path = db_path
+        # Ensure parent directory (e.g. `data/`) exists before opening SQLite.
         parent = os.path.dirname(os.path.abspath(db_path))
         if parent:
             os.makedirs(parent, exist_ok=True)
@@ -51,11 +65,13 @@ class Database:
         self._seed_defaults()
 
     def _connect(self) -> sqlite3.Connection:
+        """Open a SQLite connection configured to return dict-like Row objects."""
         conn = sqlite3.connect(self.db_path, timeout=15)
         conn.row_factory = sqlite3.Row
         return conn
 
     def _init_schema(self) -> None:
+        """Create tables and indexes if they do not exist yet."""
         with self._lock, self._connect() as conn:
             conn.executescript(
                 """
@@ -100,6 +116,7 @@ class Database:
             )
 
     def _seed_defaults(self) -> None:
+        """Populate default settings and built-in nursery rhyme presets on first run."""
         default_settings = {
             "pin_hash": _hash_pin("1234"),
             "pin_is_default": "true",
@@ -115,17 +132,20 @@ class Database:
         }
         now = int(time.time())
         with self._lock, self._connect() as conn:
+            # INSERT OR IGNORE preserves existing parent customizations on restart.
             for key, val in default_settings.items():
                 conn.execute(
                     "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
                     (key, val),
                 )
 
+            # Seed preset rules only when the rules table is completely empty.
             existing_rules = conn.execute("SELECT COUNT(*) FROM rules").fetchone()[0]
             if existing_rules == 0:
                 self._insert_builtin_rules(conn, now)
 
     def _insert_builtin_rules(self, conn: sqlite3.Connection, now: int) -> None:
+        """Insert the default channel and keyword blocklists marked as `is_builtin = 1`."""
         for ch in DEFAULT_BLOCKED_CHANNELS:
             conn.execute(
                 """
@@ -146,6 +166,7 @@ class Database:
     # ---- Settings ----
 
     def get_settings(self, include_secrets: bool = False) -> Dict[str, Any]:
+        """Return typed application settings, optionally including sensitive keys."""
         with self._lock, self._connect() as conn:
             rows = conn.execute("SELECT key, value FROM settings").fetchall()
         raw = {r["key"]: r["value"] for r in rows}
@@ -170,11 +191,13 @@ class Database:
             "pin_is_default": _as_bool("pin_is_default", True),
             "has_youtube_api_key": bool(raw.get("youtube_api_key", "").strip()),
         }
+        # Only expose raw API keys to internal backend callers, never to the browser.
         if include_secrets:
             result["youtube_api_key"] = raw.get("youtube_api_key", "")
         return result
 
     def update_settings(self, updates: Dict[str, Any]) -> Dict[str, Any]:
+        """Validate and persist a partial dictionary of parent settings."""
         allowed_bool = {
             "filter_enabled",
             "block_search_queries",
@@ -203,6 +226,7 @@ class Database:
                         (key, str_val),
                     )
                 elif key == "home_categories" and isinstance(val, list):
+                    # Sanitize custom home-screen category entries before saving as JSON.
                     cleaned = []
                     for item in val:
                         if isinstance(item, dict) and item.get("label") and item.get("query"):
@@ -223,6 +247,7 @@ class Database:
         return self.get_settings(include_secrets=False)
 
     def verify_pin(self, pin: str) -> bool:
+        """Check whether the provided PIN matches the stored PBKDF2 hash."""
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT value FROM settings WHERE key = 'pin_hash'"
@@ -232,6 +257,7 @@ class Database:
         return _verify_pin(pin, row["value"])
 
     def change_pin(self, new_pin: str) -> None:
+        """Replace the stored PIN hash and clear the default-PIN warning flag."""
         pin_hash = _hash_pin(new_pin)
         with self._lock, self._connect() as conn:
             conn.execute(
@@ -245,9 +271,11 @@ class Database:
     # ---- Sessions ----
 
     def create_session(self, ttl_seconds: int = 86400) -> str:
+        """Create a cryptographically random parent session token valid for `ttl_seconds`."""
         token = secrets.token_urlsafe(32)
         now = int(time.time())
         with self._lock, self._connect() as conn:
+            # Opportunistically purge expired sessions during login.
             conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
             conn.execute(
                 "INSERT INTO sessions (token, created_at, expires_at) VALUES (?, ?, ?)",
@@ -256,6 +284,7 @@ class Database:
         return token
 
     def validate_session(self, token: Optional[str]) -> bool:
+        """Return True if `token` exists in the sessions table and has not expired."""
         if not token:
             return False
         now = int(time.time())
@@ -271,6 +300,7 @@ class Database:
         return True
 
     def delete_session(self, token: Optional[str]) -> None:
+        """Invalidate a parent session token on logout."""
         if not token:
             return
         with self._lock, self._connect() as conn:
@@ -279,6 +309,7 @@ class Database:
     # ---- Rules ----
 
     def list_rules(self, rule_type: Optional[str] = None) -> List[Dict[str, Any]]:
+        """List all filter rules (or a specific rule_type), custom rules first."""
         with self._lock, self._connect() as conn:
             if rule_type:
                 rows = conn.execute(
@@ -310,6 +341,7 @@ class Database:
         ]
 
     def add_rule(self, rule_type: str, value: str) -> Dict[str, Any]:
+        """Insert a custom rule, or re-enable an identical existing rule via upsert."""
         if rule_type not in ("block_channel", "block_keyword", "allow_channel", "allow_video"):
             raise ValueError("Invalid rule_type")
         clean_val = value.strip()
@@ -342,6 +374,7 @@ class Database:
         }
 
     def toggle_rule(self, rule_id: int, enabled: bool) -> bool:
+        """Enable or disable a single rule without deleting it."""
         with self._lock, self._connect() as conn:
             cur = conn.execute(
                 "UPDATE rules SET enabled = ? WHERE id = ?",
@@ -350,11 +383,13 @@ class Database:
             return cur.rowcount > 0
 
     def delete_rule(self, rule_id: int) -> bool:
+        """Permanently delete a rule by ID."""
         with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
             return cur.rowcount > 0
 
     def reset_builtin_rules(self) -> None:
+        """Restore all built-in nursery rhyme presets while keeping custom rules intact."""
         now = int(time.time())
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM rules WHERE is_builtin = 1")
@@ -372,6 +407,7 @@ class Database:
         reason: str = "",
         client_ip: str = "",
     ) -> None:
+        """Record a blocked or watched event and prune logs older than the latest 2,000 rows."""
         now = int(time.time())
         with self._lock, self._connect() as conn:
             conn.execute(
@@ -391,7 +427,7 @@ class Database:
                     client_ip[:64],
                 ),
             )
-            # Keep log table bounded to most recent 2,000 rows
+            # Keep SQLite file size bounded on long-running home servers / Raspberry Pis.
             conn.execute(
                 """
                 DELETE FROM activity_log
@@ -402,6 +438,7 @@ class Database:
             )
 
     def get_logs(self, limit: int = 100, action_filter: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Fetch recent activity log entries, optionally filtered by action type."""
         limit = max(1, min(limit, 500))
         with self._lock, self._connect() as conn:
             if action_filter:
@@ -421,10 +458,12 @@ class Database:
         return [dict(r) for r in rows]
 
     def clear_logs(self) -> None:
+        """Remove all rows from the activity log."""
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM activity_log")
 
     def get_stats(self) -> Dict[str, Any]:
+        """Compute summary counters and top block reasons for the Parent Dashboard."""
         now = int(time.time())
         start_of_day = now - (now % 86400)
         with self._lock, self._connect() as conn:

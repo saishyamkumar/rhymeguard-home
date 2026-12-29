@@ -1,10 +1,11 @@
 """
 Nursery Rhyme Filter Engine for RhymeGuard Home.
-Evaluates search queries and YouTube video metadata against:
-1. Parent Allowlist (video IDs & channels)
-2. Blocked Channels (normalized matching)
-3. Blocked Keywords & Phrases (word-boundary aware)
-4. Smart Nursery Rhyme Heuristics (strictness-configurable)
+
+Evaluates search queries and YouTube video metadata in priority order:
+  1. Parent Allowlist (explicit video IDs & channels always override blocks)
+  2. Blocked Channels (exact, substring, and compact spacing-insensitive matching)
+  3. Blocked Keywords & Phrases (word-boundary regex + channel re-upload detection)
+  4. Smart Nursery Rhyme Heuristics (configurable via Relaxed / Standard / Strict)
 """
 
 import re
@@ -16,32 +17,35 @@ from typing import Any, Dict, List, Optional, Tuple
 
 @dataclass
 class FilterDecision:
+    """Result returned when evaluating a video or search query."""
+
     blocked: bool
-    reason: str = ""
-    matched_rule: str = ""
-    category: str = ""  # channel | keyword | heuristic | allowlist | disabled
+    reason: str = ""        # Human-readable explanation shown in logs & tester
+    matched_rule: str = ""  # Specific rule/pattern that triggered the decision
+    category: str = ""      # channel | keyword | heuristic | allowlist | disabled
 
 
 def normalize_text(text: str) -> str:
-    """Lowercase, strip accents, collapse non-alphanumeric separators to spaces."""
+    """Lowercase, strip diacritics, and collapse punctuation into single spaces."""
     if not text:
         return ""
     decomposed = unicodedata.normalize("NFKD", text)
     ascii_only = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
     lowered = ascii_only.lower()
-    # Replace punctuation/separators with spaces while preserving apostrophes inside words optionally
     cleaned = re.sub(r"[^a-z0-9]+", " ", lowered)
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
 def normalize_compact(text: str) -> str:
-    """Lowercase alphanumeric-only form for catching 'CoCo Melon' vs 'Cocomelon'."""
+    """Strip all whitespace so 'CoCo Melon' matches 'cocomelon'."""
     return normalize_text(text).replace(" ", "")
 
 
-# Regex heuristics targeting nursery rhyme title/tag patterns that might use new channel names
+# Standard-mode heuristics catch newly created or unlisted nursery rhyme channels
+# by inspecting common toddler-song title structures and hashtags.
 STANDARD_HEURISTICS: List[Tuple[re.Pattern, str]] = [
     (
+        # e.g. "Songs for Kids", "Rhymes for Toddlers", "Music for Babies"
         re.compile(
             r"\b(song|songs|rhyme|rhymes|music|cartoons?|videos?)\s+(for|with)\s+"
             r"(kids|babies|baby|toddlers?|children|preschool|kindergarten)\b",
@@ -50,6 +54,7 @@ STANDARD_HEURISTICS: List[Tuple[re.Pattern, str]] = [
         "Smart filter: kids/toddler song or rhyme pattern",
     ),
     (
+        # e.g. "Kids Nursery Rhymes", "Toddler Sing-Along", "Baby Lullabies"
         re.compile(
             r"\b(kids|baby|toddler|children'?s|preschool|kindergarten)\s+"
             r"(nursery|rhyme|rhymes|songs?|sing[\s-]?along|lullaby|lullabies)\b",
@@ -58,6 +63,7 @@ STANDARD_HEURISTICS: List[Tuple[re.Pattern, str]] = [
         "Smart filter: kids song/nursery pattern",
     ),
     (
+        # e.g. "5 Little Monkeys", "Ten Little Ducks", "7 Little Bunnies"
         re.compile(
             r"\b(one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+"
             r"little\s+(monkeys?|ducks?|speckled\s+frogs?|piggies?|pigs?|bunnies?|"
@@ -67,6 +73,7 @@ STANDARD_HEURISTICS: List[Tuple[re.Pattern, str]] = [
         "Smart filter: counting nursery rhyme pattern",
     ),
     (
+        # e.g. "Learn Colors with Songs for Toddlers"
         re.compile(
             r"\b(learn|learning)\s+(colors?|colours?|numbers?|abc|alphabet|shapes?|animals?)"
             r".{0,25}\b(song|songs|rhyme|rhymes|kids|babies|toddlers?)\b",
@@ -75,6 +82,7 @@ STANDARD_HEURISTICS: List[Tuple[re.Pattern, str]] = [
         "Smart filter: toddler learning song pattern",
     ),
     (
+        # Common nursery rhyme hashtags in titles or descriptions
         re.compile(
             r"#(nurseryrhymes?|kidssongs?|babysongs?|cocomelon|pinkfong|babyshark|"
             r"toddlersongs?|preschoolsongs?|childrensongs?|rhymesforkids)\b",
@@ -83,6 +91,7 @@ STANDARD_HEURISTICS: List[Tuple[re.Pattern, str]] = [
         "Smart filter: nursery rhyme hashtag",
     ),
     (
+        # e.g. "3D Rhymes Compilation", "Non-stop Rhymes Collection"
         re.compile(
             r"\b(3d\s+rhymes?|animated\s+rhymes?|classic\s+rhymes?|popular\s+rhymes?|"
             r"best\s+rhymes?|rhymes\s+collection|non[\s-]?stop\s+rhymes?|rhymes\s+compilation)\b",
@@ -91,6 +100,7 @@ STANDARD_HEURISTICS: List[Tuple[re.Pattern, str]] = [
         "Smart filter: nursery rhymes compilation",
     ),
     (
+        # e.g. "Sing Along with Babies / Preschool"
         re.compile(
             r"\b(sing[\s-]?along)\b.{0,30}\b(kids|babies|toddlers?|nursery|preschool)\b",
             re.IGNORECASE,
@@ -99,9 +109,10 @@ STANDARD_HEURISTICS: List[Tuple[re.Pattern, str]] = [
     ),
 ]
 
-# Extra strict heuristics (only enabled in 'strict' mode)
+# Extra heuristics applied only when strictness is set to "strict".
 STRICT_HEURISTICS: List[Tuple[re.Pattern, str]] = [
     (
+        # Toddler sensory / baby TV compilations
         re.compile(
             r"\b(kids\s+tv|baby\s+tv|toddler\s+tv|preschool\s+learning|baby\s+learning|"
             r"toddler\s+learning|baby\s+sensory|sensory\s+video)\b",
@@ -110,6 +121,7 @@ STRICT_HEURISTICS: List[Tuple[re.Pattern, str]] = [
         "Strict filter: toddler/baby TV content",
     ),
     (
+        # Early-toddler ABC / shapes / colors videos
         re.compile(
             r"\b(abc|123|phonics|colors?|colours?|shapes?)\s+(for\s+)?(babies|toddlers?|kids)\b",
             re.IGNORECASE,
@@ -117,6 +129,7 @@ STRICT_HEURISTICS: List[Tuple[re.Pattern, str]] = [
         "Strict filter: toddler ABC/colors video",
     ),
     (
+        # Generic baby/kids cartoon compilations
         re.compile(
             r"\b(cartoon\s+for\s+kids|cartoons?\s+for\s+babies|kids\s+cartoon|baby\s+cartoon)\b",
             re.IGNORECASE,
@@ -127,7 +140,11 @@ STRICT_HEURISTICS: List[Tuple[re.Pattern, str]] = [
 
 
 def is_quiet_hours(settings: Dict[str, Any], now: Optional[datetime] = None) -> bool:
-    """Check whether current local time falls inside configured quiet hours."""
+    """
+    Check whether local time falls inside configured Quiet Hours.
+    Handles both daytime windows (e.g. 13:00-15:00) and overnight windows
+    that wrap past midnight (e.g. 20:00-07:00).
+    """
     if not settings.get("quiet_hours_enabled"):
         return False
     start_str = settings.get("quiet_hours_start", "20:00")
@@ -147,11 +164,13 @@ def is_quiet_hours(settings: Dict[str, Any], now: Optional[datetime] = None) -> 
         return False
     if start_min < end_min:
         return start_min <= current_min < end_min
-    # Overnight window (e.g. 20:00 -> 07:00)
+    # Overnight window: active from start_min until midnight OR from midnight until end_min.
     return current_min >= start_min or current_min < end_min
 
 
 class NurseryRhymeFilter:
+    """Pre-compiles active database rules into fast matchers for each request."""
+
     def __init__(self, rules: List[Dict[str, Any]], settings: Dict[str, Any]):
         self.enabled = bool(settings.get("filter_enabled", True))
         self.strictness = settings.get("strictness", "standard")
@@ -162,6 +181,7 @@ class NurseryRhymeFilter:
         self.block_channels: List[Tuple[str, str, str]] = []
         self.block_keywords: List[Tuple[str, str, re.Pattern]] = []
 
+        # Partition enabled rules by type and pre-normalize/compile regexes once.
         for r in rules:
             if not r.get("enabled", True):
                 continue
@@ -171,6 +191,7 @@ class NurseryRhymeFilter:
                 continue
 
             if rtype == "allow_video":
+                # Accept either raw 11-char video IDs or full YouTube URLs.
                 self.allow_videos.add(extract_video_id(raw_val) or raw_val)
             elif rtype == "allow_channel":
                 self.allow_channels.append(
@@ -183,6 +204,7 @@ class NurseryRhymeFilter:
             elif rtype == "block_keyword":
                 norm = normalize_text(raw_val)
                 if norm:
+                    # Word-boundary matching prevents false positives inside unrelated words.
                     pattern = re.compile(r"\b" + re.escape(norm) + r"\b")
                     self.block_keywords.append((raw_val, norm, pattern))
 
@@ -192,21 +214,26 @@ class NurseryRhymeFilter:
         channel_id: str,
         channel_list: List[Tuple[str, str, str]],
     ) -> Optional[str]:
+        """Match a video's channel against a list of (raw, normalized, compact) rules."""
         norm_name = normalize_text(channel_name)
         compact_name = normalize_compact(channel_name)
         cid_lower = (channel_id or "").strip().lower()
 
         for raw_val, norm_rule, compact_rule in channel_list:
+            # 1. Exact YouTube channel ID match (e.g. UCbCmjCuTUZos6Inko4u57UQ)
             if cid_lower and raw_val.lower() == cid_lower:
                 return raw_val
+            # 2. Normalized channel name substring match
             if norm_rule and norm_name:
                 if norm_rule == norm_name or norm_rule in norm_name:
                     return raw_val
+            # 3. Spacing-insensitive match (only for length >= 5 to avoid short false positives)
             if len(compact_rule) >= 5 and compact_name and compact_rule in compact_name:
                 return raw_val
         return None
 
     def check_search_query(self, query: str) -> FilterDecision:
+        """Evaluate a raw search query before hitting YouTube."""
         if not self.enabled or not self.block_search_queries:
             return FilterDecision(blocked=False, category="disabled")
 
@@ -215,7 +242,7 @@ class NurseryRhymeFilter:
         if not norm_q:
             return FilterDecision(blocked=False)
 
-        # Check blocked channel names in search query
+        # Block searches explicitly naming a blocked nursery rhyme channel.
         for raw_val, norm_rule, compact_rule in self.block_channels:
             if norm_rule and re.search(r"\b" + re.escape(norm_rule) + r"\b", norm_q):
                 return FilterDecision(
@@ -232,7 +259,7 @@ class NurseryRhymeFilter:
                     category="channel",
                 )
 
-        # Check blocked keywords in search query
+        # Block searches containing any blocked nursery rhyme keyword/phrase.
         for raw_val, _norm, pattern in self.block_keywords:
             if pattern.search(norm_q):
                 return FilterDecision(
@@ -242,7 +269,7 @@ class NurseryRhymeFilter:
                     category="keyword",
                 )
 
-        # Check heuristics on query
+        # Apply smart heuristics to search queries in standard/strict modes.
         if self.strictness in ("standard", "strict"):
             for regex, label in STANDARD_HEURISTICS:
                 if regex.search(query):
@@ -256,6 +283,7 @@ class NurseryRhymeFilter:
         return FilterDecision(blocked=False)
 
     def check_video(self, video: Dict[str, Any]) -> FilterDecision:
+        """Evaluate a YouTube video's metadata dictionary and return a FilterDecision."""
         if not self.enabled:
             return FilterDecision(blocked=False, category="disabled")
 
@@ -265,12 +293,9 @@ class NurseryRhymeFilter:
         channel_id = str(video.get("channelId") or "")
         description = str(video.get("description") or "")
         tags = video.get("tags") or []
-        if isinstance(tags, list):
-            tags_text = " ".join(str(t) for t in tags)
-        else:
-            tags_text = str(tags)
+        tags_text = " ".join(str(t) for t in tags) if isinstance(tags, list) else str(tags)
 
-        # 1. Explicit allowlist always wins
+        # Stage 1: Explicit parent allowlist overrides all block rules.
         if video_id and video_id in self.allow_videos:
             return FilterDecision(
                 blocked=False,
@@ -287,7 +312,7 @@ class NurseryRhymeFilter:
                 category="allowlist",
             )
 
-        # 2. Blocked channel check
+        # Stage 2: Blocked channel check (by channel ID or normalized name).
         blocked_ch = self._channel_matches(channel, channel_id, self.block_channels)
         if blocked_ch:
             return FilterDecision(
@@ -297,7 +322,7 @@ class NurseryRhymeFilter:
                 category="channel",
             )
 
-        # 3. Blocked keyword check on title, channel, tags, and (in standard/strict) description
+        # Stage 3: Blocked keywords across title, channel name, and YouTube tags.
         primary_text = f"{title} {channel} {tags_text}"
         norm_primary = normalize_text(primary_text)
         compact_title_ch = normalize_compact(f"{title} {channel}")
@@ -311,7 +336,7 @@ class NurseryRhymeFilter:
                     category="keyword",
                 )
 
-        # Also check if a blocked channel name appears prominently in the title (re-uploads!)
+        # Catch re-uploads that put a blocked channel's brand in the video title.
         for raw_val, norm_rule, compact_rule in self.block_channels:
             if norm_rule and len(norm_rule) >= 5:
                 if re.search(r"\b" + re.escape(norm_rule) + r"\b", normalize_text(title)):
@@ -329,7 +354,7 @@ class NurseryRhymeFilter:
                     category="channel",
                 )
 
-        # Check description keywords in standard/strict modes (first 500 chars to avoid noise)
+        # Inspect the opening 500 chars of the description in standard/strict modes.
         if self.strictness in ("standard", "strict") and description:
             norm_desc = normalize_text(description[:500])
             for raw_val, _norm, pattern in self.block_keywords:
@@ -341,7 +366,7 @@ class NurseryRhymeFilter:
                         category="keyword",
                     )
 
-        # 4. Smart heuristics
+        # Stage 4: Smart regex heuristics for unlisted nursery rhyme videos.
         combined_raw = f"{title} | {channel} | {tags_text} | {description[:350]}"
         if self.strictness in ("standard", "strict"):
             for regex, label in STANDARD_HEURISTICS:
@@ -367,7 +392,10 @@ class NurseryRhymeFilter:
 
 
 def extract_video_id(url_or_id: str) -> Optional[str]:
-    """Extract an 11-character YouTube video ID from a URL or raw ID."""
+    """
+    Extract an 11-character YouTube video ID from a raw ID or any common
+    YouTube URL format (`watch?v=`, `youtu.be/`, `/embed/`, `/shorts/`).
+    """
     val = (url_or_id or "").strip()
     if re.fullmatch(r"[A-Za-z0-9_-]{11}", val):
         return val

@@ -1,12 +1,12 @@
 """
-Default nursery rhyme channels, keywords, and safe home-screen categories
-seeded into SQLite on first startup.
+Default nursery rhyme channels, keywords, multilingual preset packs, and safe
+home-screen categories seeded into SQLite on first startup.
 
-Parents can toggle, remove, or add to these rules anytime from the Parent
-Dashboard without modifying this file.
+Parents can toggle, remove, or add rules — and enable optional multilingual
+packs (Spanish, Hindi, French, Korean) — anytime from the Parent Dashboard.
 """
 
-# Popular nursery rhyme, toddler song, and kids-song YouTube channels.
+# Popular English nursery rhyme, toddler song, and kids-song YouTube channels.
 # The filter engine normalizes these (lowercased, punctuation/spaces stripped),
 # so entries like "Cocomelon" also match "CoCo Melon" or "CoComelon Official".
 DEFAULT_BLOCKED_CHANNELS = [
@@ -133,7 +133,6 @@ DEFAULT_BLOCKED_KEYWORDS = [
     "rhymes for kids",
     "rhymes for babies",
     "rhymes for children",
-    "sing along for kids",
     "bath song",
     "brush your teeth song",
     "yes yes vegetables",
@@ -172,6 +171,147 @@ DEFAULT_BLOCKED_KEYWORDS = [
     "freeze dance for kids",
     "animal sounds song",
 ]
+
+# Optional multilingual nursery rhyme preset packs toggled in Parent Settings.
+# Each pack defines channels and keywords (including native-script keywords).
+MULTILINGUAL_PRESETS = {
+    "es": {
+        "label": "Spanish (Canciones Infantiles)",
+        "channels": [
+            "El Reino Infantil",
+            "La Granja de Zenón",
+            "Plim Plim",
+            "El Payaso Plim Plim",
+            "Gallina Pintadita",
+            "CantaJuego",
+            "Toy Cantando",
+            "LooLoo Kids Español",
+            "CoComelon en Español",
+            "Cleo y Cuquín",
+            "Bichikids",
+            "Canciones del Zoo",
+        ],
+        "keywords": [
+            "canciones infantiles",
+            "cancion infantil",
+            "rondas infantiles",
+            "la vaca lola",
+            "bartolito",
+            "el pollito pio",
+            "los pollitos dicen",
+            "arroz con leche",
+            "pin pon es un muneco",
+            "tiburon bebe",
+            "las ruedas del autobus",
+            "estrellita donde estas",
+            "canciones para ninos",
+            "canciones para bebes",
+            "musica para bebes",
+            "chuchu tv espanol",
+        ],
+    },
+    "hi": {
+        "label": "Hindi (Balgeet & Hindi Rhymes)",
+        "channels": [
+            "Infobells Hindi",
+            "ChuChu TV Hindi",
+            "Jugnu Kids",
+            "Zappy Toons",
+            "Kiddiestv Hindi",
+            "Appu Series Hindi",
+            "BaaBee TV",
+            "CVS 3D Rhymes Hindi",
+            "Chotoonz TV",
+            "Jingle Toons Hindi",
+            "Videogyan Hindi",
+        ],
+        "keywords": [
+            "balgeet",
+            "bal geet",
+            "hindi rhymes",
+            "hindi kavita",
+            "lakdi ki kathi",
+            "machli jal ki rani",
+            "nani teri morni",
+            "chanda mama door ke",
+            "titli udi",
+            "bandar mama",
+            "aaha tamatar",
+            "hathi raja",
+            "aloo kachaloo",
+            "ek mota hathi",
+            "बच्चों के गाने",
+            "बालगीत",
+            "हिंदी कविता",
+            "नर्सरी राइम्स",
+            "लकड़ी की काठी",
+            "मछली जल की रानी",
+        ],
+    },
+    "fr": {
+        "label": "French (Comptines & Titounis)",
+        "channels": [
+            "Monde des Titounis",
+            "Les Titounis",
+            "Comptines et Chansons",
+            "Bébé Lily",
+            "Pinocchio Comptines",
+            "HeyKids Français",
+            "Mini ABC",
+            "CoComelon Français",
+            "Super Simple Français",
+        ],
+        "keywords": [
+            "comptine",
+            "comptines",
+            "chanson pour bebe",
+            "chansons pour enfants",
+            "chansons pour bebes",
+            "ah les crocodiles",
+            "alouette gentille alouette",
+            "pirouette cacahuete",
+            "une souris verte",
+            "au clair de la lune",
+            "petit escargot",
+            "promenons nous dans les bois",
+            "bebe requin",
+            "ainsi font font font",
+        ],
+    },
+    "ko": {
+        "label": "Korean (Dongyo / Pororo / Pinkfong)",
+        "channels": [
+            "Pororo",
+            "뽀로로",
+            "핑크퐁",
+            "베베핀",
+            "콩순이",
+            "아기상어",
+            "지니키즈",
+            "주니토니",
+            "꼬마버스 타요",
+            "Tayo the Little Bus",
+            "리틀엔젤",
+            "캐리TV",
+        ],
+        "keywords": [
+            "동요",
+            "인기동요",
+            "어린이 동요",
+            "아기상어",
+            "상어가족",
+            "뽀로로 노래",
+            "콩순이 노래",
+            "자장가",
+            "숫자송",
+            "한글송",
+            "pororo song",
+            "korean kids songs",
+            "tayo song",
+            "pinkfong korean",
+        ],
+    },
+}
 
 # Default safe topic buttons displayed along the top of the home screen.
 # Each entry maps a button label to a YouTube search query whose results

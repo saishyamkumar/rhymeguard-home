@@ -19,12 +19,14 @@ import secrets
 import sqlite3
 import threading
 import time
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from app.presets import (
     DEFAULT_BLOCKED_CHANNELS,
     DEFAULT_BLOCKED_KEYWORDS,
     DEFAULT_HOME_CATEGORIES,
+    MULTILINGUAL_PRESETS,
 )
 
 
@@ -112,6 +114,24 @@ class Database:
                     created_at INTEGER NOT NULL,
                     expires_at INTEGER NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS favorites (
+                    video_id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    channel TEXT NOT NULL DEFAULT '',
+                    channel_id TEXT NOT NULL DEFAULT '',
+                    thumbnail TEXT NOT NULL DEFAULT '',
+                    duration TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS watch_usage (
+                    day TEXT NOT NULL,
+                    scope_key TEXT NOT NULL,
+                    seconds_used INTEGER NOT NULL DEFAULT 0,
+                    bonus_seconds INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (day, scope_key)
+                );
                 """
             )
 
@@ -127,6 +147,10 @@ class Database:
             "quiet_hours_enabled": "false",
             "quiet_hours_start": "20:00",
             "quiet_hours_end": "07:00",
+            "daily_limit_enabled": "false",
+            "daily_limit_minutes": "45",
+            "daily_limit_scope": "home",  # home | device
+            "multilingual_packs": "[]",
             "home_categories": json.dumps(DEFAULT_HOME_CATEGORIES),
             "app_name": "RhymeGuard Tube",
         }
@@ -179,6 +203,23 @@ class Database:
         except json.JSONDecodeError:
             categories = DEFAULT_HOME_CATEGORIES
 
+        try:
+            ml_packs = json.loads(raw.get("multilingual_packs", "[]"))
+            if not isinstance(ml_packs, list):
+                ml_packs = []
+            ml_packs = [p for p in ml_packs if p in MULTILINGUAL_PRESETS]
+        except json.JSONDecodeError:
+            ml_packs = []
+
+        try:
+            daily_minutes = max(5, min(480, int(raw.get("daily_limit_minutes", "45"))))
+        except ValueError:
+            daily_minutes = 45
+
+        daily_scope = raw.get("daily_limit_scope", "home")
+        if daily_scope not in ("home", "device"):
+            daily_scope = "home"
+
         result: Dict[str, Any] = {
             "app_name": raw.get("app_name", "RhymeGuard Tube"),
             "filter_enabled": _as_bool("filter_enabled", True),
@@ -187,6 +228,19 @@ class Database:
             "quiet_hours_enabled": _as_bool("quiet_hours_enabled", False),
             "quiet_hours_start": raw.get("quiet_hours_start", "20:00"),
             "quiet_hours_end": raw.get("quiet_hours_end", "07:00"),
+            "daily_limit_enabled": _as_bool("daily_limit_enabled", False),
+            "daily_limit_minutes": daily_minutes,
+            "daily_limit_scope": daily_scope,
+            "multilingual_packs": ml_packs,
+            "available_multilingual_packs": [
+                {
+                    "code": code,
+                    "label": info["label"],
+                    "channel_count": len(info["channels"]),
+                    "keyword_count": len(info["keywords"]),
+                }
+                for code, info in MULTILINGUAL_PRESETS.items()
+            ],
             "home_categories": categories,
             "pin_is_default": _as_bool("pin_is_default", True),
             "has_youtube_api_key": bool(raw.get("youtube_api_key", "").strip()),
@@ -202,12 +256,14 @@ class Database:
             "filter_enabled",
             "block_search_queries",
             "quiet_hours_enabled",
+            "daily_limit_enabled",
         }
         allowed_str = {
             "app_name",
             "strictness",
             "quiet_hours_start",
             "quiet_hours_end",
+            "daily_limit_scope",
             "youtube_api_key",
         }
         with self._lock, self._connect() as conn:
@@ -221,9 +277,26 @@ class Database:
                     str_val = str(val).strip()
                     if key == "strictness" and str_val not in ("relaxed", "standard", "strict"):
                         continue
+                    if key == "daily_limit_scope" and str_val not in ("home", "device"):
+                        continue
                     conn.execute(
                         "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
                         (key, str_val),
+                    )
+                elif key == "daily_limit_minutes":
+                    try:
+                        mins = max(5, min(480, int(val)))
+                    except (TypeError, ValueError):
+                        continue
+                    conn.execute(
+                        "INSERT OR REPLACE INTO settings (key, value) VALUES ('daily_limit_minutes', ?)",
+                        (str(mins),),
+                    )
+                elif key == "multilingual_packs" and isinstance(val, list):
+                    valid = sorted({str(p) for p in val if str(p) in MULTILINGUAL_PRESETS})
+                    conn.execute(
+                        "INSERT OR REPLACE INTO settings (key, value) VALUES ('multilingual_packs', ?)",
+                        (json.dumps(valid),),
                     )
                 elif key == "home_categories" and isinstance(val, list):
                     # Sanitize custom home-screen category entries before saving as JSON.
@@ -494,6 +567,199 @@ class Database:
         """Remove all rows from the activity log."""
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM activity_log")
+
+    # ---- Saved Favorites ----
+
+    def list_favorites(self, limit: int = 100) -> List[Dict[str, Any]]:
+        """Return saved favorite videos ordered most recently bookmarked first."""
+        limit = max(1, min(limit, 200))
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT video_id, title, channel, channel_id, thumbnail, duration, created_at
+                FROM favorites
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "id": r["video_id"],
+                "title": r["title"],
+                "channel": r["channel"],
+                "channelId": r["channel_id"],
+                "thumbnail": r["thumbnail"] or f"https://i.ytimg.com/vi/{r['video_id']}/hqdefault.jpg",
+                "duration": r["duration"],
+                "views": "",
+                "published": "",
+                "saved_at": r["created_at"],
+            }
+            for r in rows
+        ]
+
+    def is_favorite(self, video_id: str) -> bool:
+        """Return True if `video_id` is currently saved in favorites."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM favorites WHERE video_id = ?", (video_id,)
+            ).fetchone()
+        return row is not None
+
+    def add_favorite(self, video: Dict[str, Any]) -> Dict[str, Any]:
+        """Bookmark a safe video in the favorites table."""
+        vid = str(video.get("id") or "").strip()
+        if not vid:
+            raise ValueError("Missing video ID")
+        now = int(time.time())
+        title = str(video.get("title") or "Saved Video").strip()[:200]
+        channel = str(video.get("channel") or "YouTube Channel").strip()[:120]
+        channel_id = str(video.get("channelId") or "").strip()[:64]
+        thumbnail = str(
+            video.get("thumbnail") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+        ).strip()[:300]
+        duration = str(video.get("duration") or "").strip()[:24]
+
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO favorites
+                    (video_id, title, channel, channel_id, thumbnail, duration, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(video_id) DO UPDATE SET
+                    title = excluded.title,
+                    channel = excluded.channel,
+                    thumbnail = excluded.thumbnail,
+                    duration = excluded.duration,
+                    created_at = excluded.created_at
+                """,
+                (vid, title, channel, channel_id, thumbnail, duration, now),
+            )
+        return {
+            "id": vid,
+            "title": title,
+            "channel": channel,
+            "channelId": channel_id,
+            "thumbnail": thumbnail,
+            "duration": duration,
+            "saved_at": now,
+        }
+
+    def remove_favorite(self, video_id: str) -> bool:
+        """Remove a video from favorites by video ID."""
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM favorites WHERE video_id = ?", (video_id,))
+            return cur.rowcount > 0
+
+    # ---- Daily Screen-Time Limit ----
+
+    def _today_str(self) -> str:
+        """Return today's local date key (`YYYY-MM-DD`)."""
+        return datetime.now().strftime("%Y-%m-%d")
+
+    def _scope_key(self, settings: Dict[str, Any], client_ip: str) -> str:
+        """Return `'all'` for whole-home screen-time limits or `client_ip` for per-device mode."""
+        if settings.get("daily_limit_scope") == "device" and client_ip:
+            return client_ip
+        return "all"
+
+    def get_screen_time_status(
+        self, client_ip: str = "", settings: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        """Return today's watch-time consumption, limit, bonus time, and whether limit is reached."""
+        cfg = settings or self.get_settings(include_secrets=False)
+        enabled = bool(cfg.get("daily_limit_enabled", False))
+        limit_minutes = int(cfg.get("daily_limit_minutes", 45))
+        scope = cfg.get("daily_limit_scope", "home")
+        day = self._today_str()
+        skey = self._scope_key(cfg, client_ip)
+
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT seconds_used, bonus_seconds FROM watch_usage WHERE day = ? AND scope_key = ?",
+                (day, skey),
+            ).fetchone()
+        seconds_used = int(row["seconds_used"]) if row else 0
+        bonus_seconds = int(row["bonus_seconds"]) if row else 0
+        effective_limit_sec = limit_minutes * 60 + bonus_seconds
+        remaining = max(0, effective_limit_sec - seconds_used)
+        limit_reached = enabled and seconds_used >= effective_limit_sec
+
+        return {
+            "enabled": enabled,
+            "scope": scope,
+            "day": day,
+            "limit_minutes": limit_minutes,
+            "bonus_minutes": bonus_seconds // 60,
+            "seconds_used": seconds_used,
+            "limit_seconds": effective_limit_sec,
+            "remaining_seconds": remaining,
+            "limit_reached": limit_reached,
+        }
+
+    def add_watch_seconds(self, seconds: int, client_ip: str = "") -> Dict[str, Any]:
+        """Increment today's watch usage by `seconds` (clamped 1..30s) and return updated status."""
+        delta = max(1, min(int(seconds), 30))
+        cfg = self.get_settings(include_secrets=False)
+        day = self._today_str()
+        skey = self._scope_key(cfg, client_ip)
+
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO watch_usage (day, scope_key, seconds_used, bonus_seconds)
+                VALUES (?, ?, ?, 0)
+                ON CONFLICT(day, scope_key) DO UPDATE
+                SET seconds_used = seconds_used + excluded.seconds_used
+                """,
+                (day, skey, delta),
+            )
+            # Prune old usage rows beyond 30 days to keep table small.
+            conn.execute(
+                """
+                DELETE FROM watch_usage
+                WHERE day NOT IN (
+                    SELECT DISTINCT day FROM watch_usage ORDER BY day DESC LIMIT 30
+                )
+                """
+            )
+        return self.get_screen_time_status(client_ip=client_ip, settings=cfg)
+
+    def reset_today_screen_time(self) -> None:
+        """Reset today's accumulated watch time across all scopes."""
+        day = self._today_str()
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM watch_usage WHERE day = ?", (day,))
+
+    def add_bonus_screen_time(self, minutes: int = 15, client_ip: str = "") -> Dict[str, Any]:
+        """Grant additional bonus screen-time minutes for today."""
+        bonus_sec = max(1, min(int(minutes), 240)) * 60
+        cfg = self.get_settings(include_secrets=False)
+        day = self._today_str()
+        skey = self._scope_key(cfg, client_ip)
+        with self._lock, self._connect() as conn:
+            # In device mode, grant bonus across all active scopes today plus current scope.
+            if cfg.get("daily_limit_scope") == "device":
+                cur = conn.execute(
+                    "UPDATE watch_usage SET bonus_seconds = bonus_seconds + ? WHERE day = ?",
+                    (bonus_sec, day),
+                )
+                if cur.rowcount == 0:
+                    conn.execute(
+                        "INSERT INTO watch_usage (day, scope_key, seconds_used, bonus_seconds) VALUES (?, ?, 0, ?)",
+                        (day, skey, bonus_sec),
+                    )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO watch_usage (day, scope_key, seconds_used, bonus_seconds)
+                    VALUES (?, 'all', 0, ?)
+                    ON CONFLICT(day, scope_key) DO UPDATE
+                    SET bonus_seconds = bonus_seconds + excluded.bonus_seconds
+                    """,
+                    (day, bonus_sec),
+                )
+        return self.get_screen_time_status(client_ip=client_ip, settings=cfg)
 
     def get_stats(self) -> Dict[str, Any]:
         """Compute summary counters and top block reasons for the Parent Dashboard."""

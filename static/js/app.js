@@ -17,9 +17,12 @@
   // Centralized UI state for the current tab session.
   const state = {
     status: null,           // Last payload from GET /api/status
-    activeNav: "home",      // home | explore | history
+    activeNav: "home",      // home | explore | saved | history
     activeCategory: null,   // Selected safe home-screen category ID
     currentSearch: "",      // Active search query (empty when browsing a feed)
+    currentVideo: null,     // Metadata of video currently open in the player
+    currentVideoSaved: false,
+    heartbeatTimer: null,   // Interval ID reporting active watch seconds for daily limit
     pinBuffer: "",          // Digits typed into the Parent PIN keypad modal
     parentAuthed: false,    // Whether browser holds a valid parent session cookie
     allRules: [],           // Cached list of filter rules for client-side filtering
@@ -154,15 +157,80 @@
     document.body.classList.remove("sidebar-expanded-tablet");
   }
 
+  /** Format remaining seconds as a compact header pill string (e.g. "38m left"). */
+  function formatMinutesShort(totalSeconds) {
+    const mins = Math.ceil(Math.max(0, totalSeconds) / 60);
+    if (mins >= 60) {
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      return m > 0 ? `${h}h ${m}m` : `${h}h`;
+    }
+    return `${mins}m`;
+  }
+
+  /** Update the top header's daily screen-time remaining pill. */
+  function updateScreenTimePill(dl) {
+    const pill = $("screenTimePill");
+    if (!dl || !dl.enabled) {
+      pill.classList.add("hidden");
+      return;
+    }
+    pill.classList.remove("hidden");
+    if (dl.limit_reached) {
+      pill.textContent = "Time's up";
+      pill.classList.add("low");
+    } else {
+      pill.textContent = `${formatMinutesShort(dl.remaining_seconds)} left`;
+      pill.classList.toggle("low", dl.remaining_seconds <= 300);
+    }
+  }
+
+  /** Start/stop periodic 15s watch-time heartbeats while a video is open. */
+  function stopWatchHeartbeat() {
+    if (state.heartbeatTimer) {
+      clearInterval(state.heartbeatTimer);
+      state.heartbeatTimer = null;
+    }
+  }
+
+  function startWatchHeartbeat() {
+    stopWatchHeartbeat();
+    state.heartbeatTimer = setInterval(async () => {
+      // Only count time when the watch view is visible and tab is active.
+      if ($("watchSection").classList.contains("hidden") || document.hidden) return;
+      const { ok, data } = await api("/api/watch-heartbeat", {
+        method: "POST",
+        body: JSON.stringify({ seconds: 15 }),
+      });
+      if (!ok || !data.daily_limit) return;
+      updateScreenTimePill(data.daily_limit);
+      if (data.daily_limit.limit_reached) {
+        stopWatchHeartbeat();
+        showSection("feed");
+        $("feedHeader").classList.add("hidden");
+        $("videoGrid").innerHTML = "";
+        showStateCard(
+          "⏰",
+          "Daily Screen Time Reached",
+          "Today's watch-time limit is complete. Ask a parent to grant bonus time in the Parent Dashboard.",
+          false
+        );
+      }
+    }, 15000);
+  }
+
   /** Show exactly one primary content section (`feed`, `topics`, or `watch`). */
   function showSection(sectionName) {
     $("feedSection").classList.toggle("hidden", sectionName !== "feed");
     $("topicsSection").classList.toggle("hidden", sectionName !== "topics");
     $("watchSection").classList.toggle("hidden", sectionName !== "watch");
-    // Hide top category chip bar while watching a video or browsing Explore tiles.
-    $("categoryBar").classList.toggle("hidden", sectionName !== "feed" || state.activeNav === "history");
+    // Hide top category chip bar while watching a video or viewing Explore / Saved / History.
+    const hideChips =
+      sectionName !== "feed" || state.activeNav === "history" || state.activeNav === "saved";
+    $("categoryBar").classList.toggle("hidden", hideChips);
     if (sectionName !== "watch") {
       $("ytPlayer").src = "about:blank";
+      stopWatchHeartbeat();
     }
   }
 
@@ -188,9 +256,14 @@
     } else if (data.quiet_hours_active) {
       banner.textContent = `Quiet hours active (${data.quiet_hours_start} - ${data.quiet_hours_end}). Viewing is paused.`;
       banner.classList.remove("hidden");
+    } else if (data.daily_limit?.limit_reached) {
+      banner.textContent = "Daily screen-time limit reached for today.";
+      banner.classList.remove("hidden");
     } else {
       banner.classList.add("hidden");
     }
+
+    updateScreenTimePill(data.daily_limit);
 
     const categories = data.home_categories || [];
     renderCategories(categories);
@@ -378,7 +451,9 @@
       const av = channelAvatarStyle(v.channel);
       const secondaryParts = [
         v.views,
-        v.published || (v.watched_at ? `Watched ${formatTimeAgo(v.watched_at)}` : ""),
+        v.published ||
+          (v.watched_at ? `Watched ${formatTimeAgo(v.watched_at)}` : "") ||
+          (v.saved_at ? `Saved ${formatTimeAgo(v.saved_at)}` : ""),
       ].filter(Boolean);
 
       card.innerHTML = `
@@ -411,9 +486,14 @@
     const { ok, data } = await api(`/api/feed${qs}`);
     showLoading(false);
 
-    if (data.quiet_hours_active) {
+    if (data.quiet_hours_active || data.daily_limit_reached) {
       $("feedHeader").classList.add("hidden");
-      showStateCard("🌙", "Quiet Hours Active", data.message || "Video watching is paused right now.", false);
+      showStateCard(
+        data.daily_limit_reached ? "⏰" : "🌙",
+        data.daily_limit_reached ? "Daily Screen Time Reached" : "Quiet Hours Active",
+        data.message || "Video watching is paused right now.",
+        false
+      );
       return;
     }
 
@@ -426,6 +506,41 @@
     renderVideos(data.videos || [], label, data.filtered_count || 0);
   }
 
+  /** Fetch and render saved favorite safe videos for the Saved tab. */
+  async function loadSaved() {
+    setActiveNav("saved");
+    showSection("feed");
+    highlightActiveCategory("");
+    showLoading(true);
+
+    const { ok, data } = await api("/api/favorites");
+    showLoading(false);
+
+    if (data.quiet_hours_active || data.daily_limit_reached) {
+      $("feedHeader").classList.add("hidden");
+      showStateCard(
+        data.daily_limit_reached ? "⏰" : "🌙",
+        data.daily_limit_reached ? "Daily Screen Time Reached" : "Quiet Hours Active",
+        data.message || "Video watching is paused right now.",
+        false
+      );
+      return;
+    }
+
+    if (!ok) {
+      showStateCard("📡", "Could not load saved videos", data.error || "Try again in a moment.");
+      return;
+    }
+
+    renderVideos(
+      data.videos || [],
+      "Saved Videos",
+      data.filtered_count || 0,
+      "No saved videos yet",
+      'Tap the "Save" button while watching any safe video to bookmark it here.'
+    );
+  }
+
   /** Fetch and render recently watched safe videos for the History tab. */
   async function loadHistory() {
     setActiveNav("history");
@@ -436,9 +551,14 @@
     const { ok, data } = await api("/api/history");
     showLoading(false);
 
-    if (data.quiet_hours_active) {
+    if (data.quiet_hours_active || data.daily_limit_reached) {
       $("feedHeader").classList.add("hidden");
-      showStateCard("🌙", "Quiet Hours Active", data.message || "Video watching is paused right now.", false);
+      showStateCard(
+        data.daily_limit_reached ? "⏰" : "🌙",
+        data.daily_limit_reached ? "Daily Screen Time Reached" : "Quiet Hours Active",
+        data.message || "Video watching is paused right now.",
+        false
+      );
       return;
     }
 
@@ -474,9 +594,14 @@
     const { ok, data } = await api(`/api/search?q=${encodeURIComponent(trimmed)}`);
     showLoading(false);
 
-    if (data.quiet_hours_active) {
+    if (data.quiet_hours_active || data.daily_limit_reached) {
       $("feedHeader").classList.add("hidden");
-      showStateCard("🌙", "Quiet Hours Active", data.message || "Video watching is paused right now.", false);
+      showStateCard(
+        data.daily_limit_reached ? "⏰" : "🌙",
+        data.daily_limit_reached ? "Daily Screen Time Reached" : "Quiet Hours Active",
+        data.message || "Video watching is paused right now.",
+        false
+      );
       return;
     }
 
@@ -502,9 +627,20 @@
   // Inline Watch View (Sticky Mobile Player + Filtered "Up Next")
   // =========================================================================
 
+  /** Update Save/Saved button appearance in the Watch view. */
+  function updateSaveButtonUI() {
+    const btn = $("saveVideoBtn");
+    btn.classList.toggle("saved", state.currentVideoSaved);
+    $("saveVideoLabel").textContent = state.currentVideoSaved ? "Saved" : "Save";
+  }
+
   /** Verify video against the filter via `/api/video/<id>` and load the player + Up Next. */
   async function openVideo(videoId) {
     showSection("watch");
+    state.currentVideo = null;
+    state.currentVideoSaved = false;
+    updateSaveButtonUI();
+    $("playerBlockChannelBtn").classList.add("hidden");
     $("watchTitle").textContent = "Checking video against home filter...";
     $("watchChannel").textContent = "";
     $("watchStats").textContent = "";
@@ -522,10 +658,17 @@
       showSection("feed");
       $("feedHeader").classList.add("hidden");
       $("videoGrid").innerHTML = "";
+      const icon = data.daily_limit_reached ? "⏰" : data.quiet_hours_active ? "🌙" : "🛡️";
+      const heading = data.daily_limit_reached
+        ? "Daily Screen Time Reached"
+        : data.quiet_hours_active
+        ? "Quiet Hours Active"
+        : "Video Blocked by RhymeGuard";
       showStateCard(
-        "🛡️",
-        data.quiet_hours_active ? "Quiet Hours Active" : "Video Blocked by RhymeGuard",
-        data.reason || "This video matched a nursery rhyme filter rule."
+        icon,
+        heading,
+        data.reason || "This video matched a nursery rhyme filter rule.",
+        !data.daily_limit_reached && !data.quiet_hours_active
       );
       return;
     }
@@ -537,6 +680,12 @@
     }
 
     const v = data.video || {};
+    state.currentVideo = v;
+    state.currentVideoSaved = Boolean(data.is_favorite);
+    updateSaveButtonUI();
+    // Show one-tap Block Channel button inside the player only when a parent is signed in.
+    $("playerBlockChannelBtn").classList.toggle("hidden", !state.parentAuthed || !v.channel);
+
     const av = channelAvatarStyle(v.channel);
     $("ytPlayer").src = data.embed_url;
     $("watchTitle").textContent = v.title || "";
@@ -544,6 +693,7 @@
     $("watchStats").textContent = [v.views, v.duration].filter(Boolean).join(" • ");
     $("watchAvatar").textContent = av.initials;
     $("watchAvatar").style.background = av.color;
+    startWatchHeartbeat();
 
     const descText = (v.description || "").trim();
     $("watchDescBox").classList.toggle("hidden", !descText);
@@ -659,6 +809,8 @@
     loadStatus().then(() => {
       if (state.activeNav === "history") {
         loadHistory();
+      } else if (state.activeNav === "saved") {
+        loadSaved();
       } else if (state.activeNav === "explore") {
         showSection("topics");
       } else if (state.currentSearch) {
@@ -715,8 +867,39 @@
       btn.classList.toggle("active", btn.dataset.level === data.settings.strictness);
     });
 
+    // Render Daily Screen-Time progress bar on the Overview tab.
+    const dl = data.daily_limit || {};
+    const usedMin = Math.floor((dl.seconds_used || 0) / 60);
+    const totalMin = Math.max(1, Math.floor((dl.limit_seconds || 2700) / 60));
+    const pct = Math.min(100, Math.round(((dl.seconds_used || 0) / Math.max(1, dl.limit_seconds || 1)) * 100));
+    const bar = $("dashScreenTimeBar");
+    bar.style.width = `${pct}%`;
+    bar.classList.remove("warn", "full");
+    if (dl.limit_reached) bar.classList.add("full");
+    else if (pct >= 80) bar.classList.add("warn");
+
+    if (dl.enabled) {
+      const bonusTxt = dl.bonus_minutes > 0 ? ` (includes +${dl.bonus_minutes}m bonus)` : "";
+      $("dashScreenTimeText").textContent =
+        `${usedMin} min used of ${totalMin} min today${bonusTxt} — Scope: ${dl.scope === "device" ? "Per device" : "Shared home"}.`;
+    } else {
+      $("dashScreenTimeText").textContent =
+        `Daily screen-time limit is off (${usedMin} min watched today). Enable it in Settings.`;
+    }
+    updateScreenTimePill(dl);
+
+    // Render LAN URL + scannable zero-dependency SVG QR code for iPhones/iPads.
     const net = data.network || {};
-    $("lanPrimaryUrl").textContent = net.primary_url || window.location.origin;
+    const primaryUrl = net.primary_url || window.location.origin;
+    $("lanPrimaryUrl").textContent = primaryUrl;
+    const qrBox = $("lanQrCode");
+    if (window.RhymeGuardQR) {
+      try {
+        qrBox.innerHTML = window.RhymeGuardQR.toSvg(primaryUrl, 152);
+      } catch (_) {
+        qrBox.innerHTML = "";
+      }
+    }
     const pillsWrap = $("allLanUrls");
     pillsWrap.innerHTML = "";
     (net.urls || []).forEach((u) => {
@@ -912,12 +1095,48 @@
     $("setQuietEnabled").checked = Boolean(s.quiet_hours_enabled);
     $("setQuietStart").value = s.quiet_hours_start || "20:00";
     $("setQuietEnd").value = s.quiet_hours_end || "07:00";
+    $("setDailyLimitEnabled").checked = Boolean(s.daily_limit_enabled);
+    $("setDailyLimitMinutes").value = s.daily_limit_minutes || 45;
+    $("setDailyLimitScope").value = s.daily_limit_scope || "home";
     $("setApiKey").value = "";
     $("apiKeyStatus").textContent = s.has_youtube_api_key
       ? "A custom YouTube Data API v3 key is saved. Enter a new value to replace it."
       : "Using built-in zero-API-key mode (no YouTube API key required).";
 
+    renderMultilingualPacks(s.available_multilingual_packs || [], s.multilingual_packs || []);
     renderCategoriesEditor();
+  }
+
+  /** Render toggleable multilingual nursery rhyme preset packs (Spanish, Hindi, French, Korean). */
+  function renderMultilingualPacks(available, enabledCodes) {
+    const wrap = $("multilingualPacksList");
+    wrap.innerHTML = "";
+    const enabledSet = new Set(enabledCodes);
+
+    available.forEach((pack) => {
+      const label = document.createElement("label");
+      label.className = "pack-row";
+      label.innerHTML = `
+        <div>
+          <strong>${escapeHtml(pack.label)}</strong>
+          <div class="muted">${pack.channel_count} channels &bull; ${pack.keyword_count} keywords</div>
+        </div>
+        <input type="checkbox" class="toggle-switch" ${enabledSet.has(pack.code) ? "checked" : ""} />
+      `;
+      const input = label.querySelector("input");
+      input.addEventListener("change", async () => {
+        if (input.checked) enabledSet.add(pack.code);
+        else enabledSet.delete(pack.code);
+        const res = await api("/api/parent/settings", {
+          method: "PUT",
+          body: JSON.stringify({ multilingual_packs: Array.from(enabledSet) }),
+        });
+        if (res.ok) {
+          showToast(input.checked ? `Enabled ${pack.label}` : `Disabled ${pack.label}`);
+        }
+      });
+      wrap.appendChild(label);
+    });
   }
 
   function renderCategoriesEditor() {
@@ -1020,14 +1239,59 @@
           setActiveNav("explore");
           showSection("topics");
           window.scrollTo({ top: 0, behavior: "smooth" });
+        } else if (dest === "saved") {
+          loadSaved();
         } else if (dest === "history") {
           loadHistory();
         }
       });
     });
 
-    // Watch view back button & expandable description box.
+    // Watch view back button, Save/Saved toggle, Parent Quick-Block, & expandable description box.
     $("backToFeedBtn").addEventListener("click", () => closeWatchView());
+
+    $("saveVideoBtn").addEventListener("click", async () => {
+      const v = state.currentVideo;
+      if (!v || !v.id) return;
+      if (state.currentVideoSaved) {
+        const res = await api(`/api/favorites/${encodeURIComponent(v.id)}`, { method: "DELETE" });
+        if (res.ok) {
+          state.currentVideoSaved = false;
+          updateSaveButtonUI();
+          showToast("Removed from Saved");
+        }
+      } else {
+        const res = await api("/api/favorites", {
+          method: "POST",
+          body: JSON.stringify(v),
+        });
+        if (res.ok) {
+          state.currentVideoSaved = true;
+          updateSaveButtonUI();
+          showToast("Saved to Favorites");
+        }
+      }
+    });
+
+    $("playerBlockChannelBtn").addEventListener("click", async () => {
+      const v = state.currentVideo;
+      if (!v || !v.channel) return;
+      if (!confirm(`Block channel "${v.channel}" across your home network?`)) return;
+      const res = await api("/api/parent/quick-block", {
+        method: "POST",
+        body: JSON.stringify({ rule_type: "block_channel", value: v.channel }),
+      });
+      if (res.ok) {
+        showToast(`Blocked channel: ${v.channel}`);
+        closeWatchView();
+        if (state.activeNav === "saved") loadSaved();
+        else if (state.activeNav === "history") loadHistory();
+        else loadFeed(state.activeCategory);
+      } else {
+        showToast(res.data?.error || "Could not block channel");
+      }
+    });
+
     $("toggleDescBtn").addEventListener("click", () => {
       const desc = $("watchDesc");
       const expanded = !desc.classList.toggle("clamped");
@@ -1129,6 +1393,29 @@
       }
     });
 
+    // Screen-time quick controls on Overview tab (+15 min bonus & reset today).
+    $("bonusTimeBtn").addEventListener("click", async () => {
+      const res = await api("/api/parent/screen-time", {
+        method: "POST",
+        body: JSON.stringify({ action: "bonus", minutes: 15 }),
+      });
+      if (res.ok) {
+        showToast("Added +15 minutes for today!");
+        loadDashboardOverview();
+      }
+    });
+
+    $("resetTimeBtn").addEventListener("click", async () => {
+      const res = await api("/api/parent/screen-time", {
+        method: "POST",
+        body: JSON.stringify({ action: "reset" }),
+      });
+      if (res.ok) {
+        showToast("Today's screen-time counter reset");
+        loadDashboardOverview();
+      }
+    });
+
     $("testFilterForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const params = new URLSearchParams();
@@ -1205,6 +1492,9 @@
         quiet_hours_enabled: $("setQuietEnabled").checked,
         quiet_hours_start: $("setQuietStart").value || "20:00",
         quiet_hours_end: $("setQuietEnd").value || "07:00",
+        daily_limit_enabled: $("setDailyLimitEnabled").checked,
+        daily_limit_minutes: parseInt($("setDailyLimitMinutes").value, 10) || 45,
+        daily_limit_scope: $("setDailyLimitScope").value || "home",
       };
       const apiKey = $("setApiKey").value.trim();
       if (apiKey) payload.youtube_api_key = apiKey;

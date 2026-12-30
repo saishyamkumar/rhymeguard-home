@@ -7,10 +7,11 @@
  * and Quiet Hours take effect instantaneously.
  */
 
-const CACHE_NAME = "rhymeguard-shell-v2";
+const CACHE_NAME = "rhymeguard-shell-v3";
 const SHELL_ASSETS = [
   "/",
   "/css/app.css",
+  "/js/qr.js",
   "/js/app.js",
   "/manifest.json",
   "/icons/icon.svg",

@@ -734,6 +734,137 @@ body.sidebar-collapsed .yt-main {
   font-size: 0.82rem;
 }
 
+.screen-time-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--surface-2);
+  color: #e5e5e5;
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.screen-time-pill.low {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+}
+
+.watch-action-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.yt-action-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: none;
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s, color 0.14s;
+}
+
+.yt-action-pill:hover {
+  background: var(--surface-hover);
+}
+
+.yt-action-pill.saved {
+  background: #f1f1f1;
+  color: #0f0f0f;
+}
+
+.yt-action-pill.saved svg {
+  fill: #0f0f0f;
+}
+
+.yt-action-pill.danger {
+  background: rgba(255, 78, 69, 0.18);
+  color: #ff8a80;
+}
+
+.yt-action-pill.danger:hover {
+  background: rgba(255, 78, 69, 0.3);
+}
+
+.qr-connect-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.qr-box {
+  background: #ffffff;
+  padding: 8px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+.qr-connect-details {
+  flex: 1;
+  min-width: 220px;
+}
+
+.progress-track {
+  width: 100%;
+  height: 10px;
+  background: var(--bg);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--success);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.progress-fill.warn {
+  background: var(--warning);
+}
+
+.progress-fill.full {
+  background: var(--yt-red);
+}
+
+.packs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.pack-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  cursor: pointer;
+}
+
 .yt-shield-pill {
   display: inline-flex;
   align-items: center;
@@ -1403,7 +1534,9 @@ body.sidebar-collapsed .yt-main {
 .toolbar-inline select,
 .settings-form input[type="text"],
 .settings-form input[type="password"],
-.settings-form input[type="time"] {
+.settings-form input[type="time"],
+.settings-form input[type="number"],
+.settings-form select {
   background: var(--input-bg);
   border: 1px solid #303030;
   color: var(--text);
@@ -1730,7 +1863,7 @@ body.sidebar-collapsed .yt-main {
     grid-template-columns: 148px minmax(0, 1fr);
   }
 
-  /* Fixed translucent Bottom Tab Bar above iPhone Home Indicator */
+  /* Fixed translucent Bottom Tab Bar above iPhone Home Indicator (5 tabs) */
   .yt-bottom-nav {
     position: fixed;
     left: 0;
@@ -1738,12 +1871,21 @@ body.sidebar-collapsed .yt-main {
     bottom: 0;
     z-index: 50;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     background: rgba(15, 15, 15, 0.96);
     backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
     border-top: 1px solid rgba(255, 255, 255, 0.1);
     padding-bottom: var(--safe-bottom);
+  }
+
+  .watch-channel-row {
+    flex-wrap: wrap;
+  }
+
+  .watch-action-pills {
+    width: 100%;
+    padding-top: 4px;
   }
 
   .bottom-nav-item {

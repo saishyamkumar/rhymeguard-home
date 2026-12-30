@@ -224,6 +224,28 @@ class FilterEngineTests(unittest.TestCase):
         self.assertTrue(is_quiet_hours(cfg, datetime.datetime(2026, 1, 1, 6, 15)))
         self.assertFalse(is_quiet_hours(cfg, datetime.datetime(2026, 1, 1, 14, 0)))
 
+    def test_multilingual_nursery_rhyme_packs_and_unicode(self):
+        # Multilingual samples should pass when packs are disabled, and block when enabled.
+        samples = {
+            "es": {"title": "La Vaca Lola - Canciones Infantiles", "channel": "La Granja de Zenón"},
+            "hi": {"title": "बच्चों के गाने - लाला जी ने केला खाया", "channel": "Jugnu Kids"},
+            "fr": {"title": "Pirouette Cacahuète Comptines", "channel": "Monde des Titounis"},
+            "ko": {"title": "인기동요 아기상어 뽀로로 노래", "channel": "뽀로로"},
+        }
+        for code, sample in samples.items():
+            # Disabled by default
+            self.assertFalse(
+                self.flt.check_video(sample).blocked,
+                f"Expected {code} sample allowed before enabling pack",
+            )
+            # Enabled pack blocks both Latin and non-Latin native scripts
+            cfg = dict(self.settings, multilingual_packs=[code])
+            flt_lang = NurseryRhymeFilter(self.rules, cfg)
+            self.assertTrue(
+                flt_lang.check_video(sample).blocked,
+                f"Expected {code} sample blocked after enabling pack",
+            )
+
 
 class _FakeSocket:
     """In-memory socket adapter that feeds raw HTTP bytes directly into `RhymeGuardHandler`."""
@@ -319,10 +341,97 @@ class ServerIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("rhymeguard-shell", sw)
 
-        # Verify iOS Retina PNG Home Screen icon is served cleanly.
+        # Verify iOS Retina PNG Home Screen icon and QR generator JS are served cleanly.
         status, icon_body = self._req("/icons/apple-touch-icon.png")
         self.assertEqual(status, 200)
         self.assertIn("PNG", icon_body[:8])
+
+        status, qr_js = self._req("/js/qr.js")
+        self.assertEqual(status, 200)
+        self.assertIn("RhymeGuardQR", qr_js)
+
+    def test_favorites_save_list_refilter_and_remove(self):
+        # Saving a blocked nursery rhyme video is refused with 403.
+        status, _ = self._req(
+            "/api/favorites",
+            method="POST",
+            body={
+                "id": "RhymeBad001",
+                "title": "Wheels on the Bus",
+                "channel": "CoComelon - Nursery Rhymes",
+            },
+        )
+        self.assertEqual(status, 403)
+
+        # Saving a safe video succeeds and sets is_favorite=True on /api/video/<id>.
+        status, saved = self._req(
+            "/api/favorites",
+            method="POST",
+            body={
+                "id": "SafeSci0001",
+                "title": "How Rockets Reach Orbit",
+                "channel": "Real Engineering",
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertTrue(saved["ok"])
+
+        status, vid = self._req("/api/video/SafeSci0001")
+        self.assertEqual(status, 200)
+        self.assertTrue(vid["is_favorite"])
+
+        status, favs = self._req("/api/favorites")
+        self.assertEqual(status, 200)
+        self.assertEqual([v["id"] for v in favs["videos"]], ["SafeSci0001"])
+
+        # Removing favorite deletes it cleanly.
+        status, _ = self._req("/api/favorites/SafeSci0001", method="DELETE")
+        self.assertEqual(status, 200)
+        status, favs_after = self._req("/api/favorites")
+        self.assertEqual(favs_after["videos"], [])
+
+    def test_daily_screen_time_limit_bonus_and_reset(self):
+        # Sign in as parent and enable a 5-minute daily screen-time limit.
+        self._req("/api/parent/login", method="POST", body={"pin": "1234"})
+        status, _ = self._req(
+            "/api/parent/settings",
+            method="PUT",
+            body={"daily_limit_enabled": True, "daily_limit_minutes": 5, "daily_limit_scope": "home"},
+        )
+        self.assertEqual(status, 200)
+
+        # Simulate 300 seconds (5 min) of active viewing via heartbeats.
+        for _ in range(10):
+            status, hb = self._req("/api/watch-heartbeat", method="POST", body={"seconds": 30})
+            self.assertEqual(status, 200)
+        self.assertTrue(hb["daily_limit"]["limit_reached"])
+
+        # Playback is now blocked with HTTP 403 and daily_limit_reached=True.
+        status, blocked_vid = self._req("/api/video/SafeSci0001")
+        self.assertEqual(status, 403)
+        self.assertTrue(blocked_vid["daily_limit_reached"])
+
+        # Granting +15 min bonus immediately unlocks playback again.
+        status, bonus = self._req(
+            "/api/parent/screen-time",
+            method="POST",
+            body={"action": "bonus", "minutes": 15},
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(bonus["daily_limit"]["limit_reached"])
+
+        status, ok_vid = self._req("/api/video/SafeSci0001")
+        self.assertEqual(status, 200)
+        self.assertFalse(ok_vid["blocked"])
+
+        # Resetting today's timer clears seconds_used back to 0.
+        status, reset = self._req(
+            "/api/parent/screen-time",
+            method="POST",
+            body={"action": "reset"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(reset["daily_limit"]["seconds_used"], 0)
 
     def test_watch_history_endpoint_and_refiltering(self):
         # Watch a safe video, then verify it appears in /api/history.

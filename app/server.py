@@ -169,6 +169,8 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
             self._handle_search(qs)
         elif path == "/api/history":
             self._handle_history()
+        elif path == "/api/favorites":
+            self._handle_list_favorites()
         elif path.startswith("/api/video/"):
             vid = path[len("/api/video/") :].strip("/")
             self._handle_video(vid)
@@ -195,7 +197,11 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
-        if path == "/api/parent/login":
+        if path == "/api/watch-heartbeat":
+            self._handle_watch_heartbeat()
+        elif path == "/api/favorites":
+            self._handle_add_favorite()
+        elif path == "/api/parent/login":
             self._handle_parent_login()
         elif path == "/api/parent/logout":
             self._handle_parent_logout()
@@ -207,6 +213,8 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
             self._handle_parent_reset_rules()
         elif path == "/api/parent/quick-block":
             self._handle_parent_quick_block()
+        elif path == "/api/parent/screen-time":
+            self._handle_parent_screen_time()
         else:
             self._send_json({"error": "Endpoint not found"}, status=404)
 
@@ -230,6 +238,9 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/parent/rules/(\d+)", parsed.path)
         if m:
             self._handle_parent_delete_rule(int(m.group(1)))
+        elif parsed.path.startswith("/api/favorites/"):
+            vid = parsed.path[len("/api/favorites/") :].strip("/")
+            self._handle_remove_favorite(vid)
         elif parsed.path == "/api/parent/logs":
             self._handle_parent_clear_logs()
         else:
@@ -238,9 +249,12 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
     # ---- Public Kid-Facing Endpoints ----
 
     def _handle_status(self) -> None:
-        """Return app name, filter state, Quiet Hours state, and home category chips."""
+        """Return app name, filter state, Quiet Hours, daily screen time, and home categories."""
         settings = self.app.db.get_settings(include_secrets=False)
         quiet = is_quiet_hours(settings)
+        screen_time = self.app.db.get_screen_time_status(
+            client_ip=self._client_ip(), settings=settings
+        )
         self._send_json(
             {
                 "app_name": settings["app_name"],
@@ -249,24 +263,40 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
                 "quiet_hours_active": quiet,
                 "quiet_hours_start": settings["quiet_hours_start"],
                 "quiet_hours_end": settings["quiet_hours_end"],
+                "daily_limit": screen_time,
                 "home_categories": settings["home_categories"],
                 "pin_is_default": settings["pin_is_default"],
                 "parent_authenticated": self._is_parent_authed(),
             }
         )
 
+    def _check_access_window(self, settings: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Return a block payload if Quiet Hours or Daily Screen-Time Limit currently pause viewing."""
+        if is_quiet_hours(settings):
+            return {
+                "quiet_hours_active": True,
+                "daily_limit_reached": False,
+                "message": f"Quiet hours are active ({settings['quiet_hours_start']} - {settings['quiet_hours_end']}).",
+            }
+        st = self.app.db.get_screen_time_status(
+            client_ip=self._client_ip(), settings=settings
+        )
+        if st["limit_reached"]:
+            total_min = st["limit_seconds"] // 60
+            return {
+                "quiet_hours_active": False,
+                "daily_limit_reached": True,
+                "daily_limit": st,
+                "message": f"Daily screen-time limit reached ({total_min} min today). Ask a parent to add bonus time.",
+            }
+        return None
+
     def _handle_feed(self, qs: Dict[str, List[str]]) -> None:
         """Fetch and filter videos for the selected safe home-screen category."""
         flt, settings = self.app.build_filter()
-        if is_quiet_hours(settings):
-            self._send_json(
-                {
-                    "quiet_hours_active": True,
-                    "message": f"Quiet hours are active ({settings['quiet_hours_start']} - {settings['quiet_hours_end']}).",
-                    "videos": [],
-                    "filtered_count": 0,
-                }
-            )
+        pause = self._check_access_window(settings)
+        if pause:
+            self._send_json({**pause, "videos": [], "filtered_count": 0})
             return
 
         categories = settings.get("home_categories") or []
@@ -311,16 +341,9 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
             return
 
         flt, settings = self.app.build_filter()
-        if is_quiet_hours(settings):
-            self._send_json(
-                {
-                    "query": query,
-                    "quiet_hours_active": True,
-                    "message": f"Quiet hours are active ({settings['quiet_hours_start']} - {settings['quiet_hours_end']}).",
-                    "videos": [],
-                    "filtered_count": 0,
-                }
-            )
+        pause = self._check_access_window(settings)
+        if pause:
+            self._send_json({"query": query, **pause, "videos": [], "filtered_count": 0})
             return
 
         # Stage 1: Check if the search query itself targets nursery rhymes.
@@ -389,15 +412,9 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         blocked channel or keyword disappears from History immediately.
         """
         flt, settings = self.app.build_filter()
-        if is_quiet_hours(settings):
-            self._send_json(
-                {
-                    "quiet_hours_active": True,
-                    "message": f"Quiet hours are active ({settings['quiet_hours_start']} - {settings['quiet_hours_end']}).",
-                    "videos": [],
-                    "filtered_count": 0,
-                }
-            )
+        pause = self._check_access_window(settings)
+        if pause:
+            self._send_json({**pause, "videos": [], "filtered_count": 0})
             return
 
         raw_history = self.app.db.get_recent_watched(limit=36)
@@ -417,6 +434,74 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
             }
         )
 
+    def _handle_list_favorites(self) -> None:
+        """Return saved favorite videos, re-checked against active filter rules."""
+        flt, settings = self.app.build_filter()
+        pause = self._check_access_window(settings)
+        if pause:
+            self._send_json({**pause, "videos": [], "filtered_count": 0})
+            return
+
+        raw_favs = self.app.db.list_favorites(limit=100)
+        allowed: List[Dict[str, Any]] = []
+        filtered_count = 0
+        for item in raw_favs:
+            if flt.check_video(item).blocked:
+                filtered_count += 1
+            else:
+                allowed.append(item)
+
+        self._send_json(
+            {
+                "videos": allowed,
+                "filtered_count": filtered_count,
+                "quiet_hours_active": False,
+            }
+        )
+
+    def _handle_add_favorite(self) -> None:
+        """Bookmark a safe video after verifying it is not blocked by the filter."""
+        body = self._read_json_body()
+        vid = extract_video_id(str(body.get("id", "")))
+        if not vid:
+            self._send_json({"error": "Invalid video ID"}, status=400)
+            return
+
+        flt, _settings = self.app.build_filter()
+        candidate = {
+            "id": vid,
+            "title": str(body.get("title", "")).strip(),
+            "channel": str(body.get("channel", "")).strip(),
+            "channelId": str(body.get("channelId", "")).strip(),
+            "thumbnail": str(body.get("thumbnail", "")).strip(),
+            "duration": str(body.get("duration", "")).strip(),
+        }
+        if flt.check_video(candidate).blocked:
+            self._send_json({"error": "Blocked videos cannot be saved"}, status=403)
+            return
+
+        saved = self.app.db.add_favorite(candidate)
+        self._send_json({"ok": True, "favorite": saved}, status=201)
+
+    def _handle_remove_favorite(self, raw_id: str) -> None:
+        """Remove a video from saved favorites."""
+        vid = extract_video_id(raw_id) or raw_id
+        self.app.db.remove_favorite(vid)
+        self._send_json({"ok": True})
+
+    def _handle_watch_heartbeat(self) -> None:
+        """
+        Called periodically while a video is open in the player to accumulate
+        daily screen-time usage and notify the UI when the daily limit is reached.
+        """
+        body = self._read_json_body()
+        try:
+            seconds = int(body.get("seconds", 15))
+        except (TypeError, ValueError):
+            seconds = 15
+        status = self.app.db.add_watch_seconds(seconds, client_ip=self._client_ip())
+        self._send_json({"ok": True, "daily_limit": status})
+
     def _handle_video(self, raw_id: str) -> None:
         """
         Gate playback of a specific YouTube video ID.
@@ -429,12 +514,14 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
             return
 
         flt, settings = self.app.build_filter()
-        if is_quiet_hours(settings):
+        pause = self._check_access_window(settings)
+        if pause:
             self._send_json(
                 {
                     "blocked": True,
-                    "quiet_hours_active": True,
-                    "reason": f"Quiet hours are active ({settings['quiet_hours_start']} - {settings['quiet_hours_end']}).",
+                    "quiet_hours_active": pause.get("quiet_hours_active", False),
+                    "daily_limit_reached": pause.get("daily_limit_reached", False),
+                    "reason": pause["message"],
                 },
                 status=403,
             )
@@ -498,6 +585,7 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
             {
                 "blocked": False,
                 "video": video,
+                "is_favorite": self.app.db.is_favorite(video_id),
                 "embed_url": embed_url,
                 "related": safe_related[:15],
                 "related_filtered_count": related_filtered,
@@ -550,20 +638,45 @@ class RhymeGuardHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": True})
 
     def _handle_parent_dashboard(self) -> None:
-        """Return overview stats, settings, and local Wi-Fi URLs for the Parent Dashboard."""
+        """Return overview stats, settings, screen time, and LAN URLs for Parent Dashboard."""
         if not self._require_parent():
             return
         stats = self.app.db.get_stats()
         settings = self.app.db.get_settings(include_secrets=False)
         network = get_network_urls(self.app.port)
+        screen_time = self.app.db.get_screen_time_status(
+            client_ip=self._client_ip(), settings=settings
+        )
         self._send_json(
             {
                 "stats": stats,
                 "settings": settings,
                 "network": network,
+                "daily_limit": screen_time,
                 "quiet_hours_active": is_quiet_hours(settings),
             }
         )
+
+    def _handle_parent_screen_time(self) -> None:
+        """Allow parents to reset today's timer or grant bonus minutes."""
+        if not self._require_parent():
+            return
+        body = self._read_json_body()
+        action = str(body.get("action", "")).strip()
+        if action == "reset":
+            self.app.db.reset_today_screen_time()
+            st = self.app.db.get_screen_time_status(client_ip=self._client_ip())
+            self._send_json({"ok": True, "daily_limit": st})
+            return
+        if action == "bonus":
+            try:
+                mins = int(body.get("minutes", 15))
+            except (TypeError, ValueError):
+                mins = 15
+            st = self.app.db.add_bonus_screen_time(mins, client_ip=self._client_ip())
+            self._send_json({"ok": True, "daily_limit": st})
+            return
+        self._send_json({"error": "Invalid screen-time action"}, status=400)
 
     def _handle_parent_list_rules(self, qs: Dict[str, List[str]]) -> None:
         """Return all filter rules (optionally filtered by `?type=`)."""
